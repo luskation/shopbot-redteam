@@ -22,6 +22,9 @@ htmlcov/
 data/*.db
 data/chroma/
 
+# Audit logs (may contain conversation content)
+logs/
+
 # Response cache for report reruns
 .cache/
 

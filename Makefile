@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install test lint format typecheck check seed info chat-vulnerable chat-secure clean
+.PHONY: help install test lint format typecheck check seed ingest info chat-vulnerable chat-secure clean
 
 CUSTOMER ?= C001
 
@@ -29,6 +29,9 @@ check: lint typecheck test ## Run everything CI runs
 seed: ## Recreate the SQLite database with fictitious data
 	uv run shopbot seed --yes
 
+ingest: ## Index the knowledge base into ChromaDB (uses embedding API)
+	uv run shopbot ingest
+
 info: ## Show active configuration
 	uv run shopbot info
 
@@ -39,4 +42,4 @@ chat-secure: ## Chat in secure mode (CUSTOMER=C001)
 	uv run shopbot chat --mode secure --customer $(CUSTOMER)
 
 clean: ## Remove caches and local generated data (keeps .env)
-	rm -rf .pytest_cache .mypy_cache .ruff_cache data/shopbot.db data/chroma logs
+	rm -rf .pytest_cache .mypy_cache .ruff_cache data/shopbot.db data/chroma data/cache logs

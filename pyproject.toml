@@ -5,6 +5,7 @@ description = "Customer-support AI agent attacked and hardened against the OWASP
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "chromadb>=1.5.9",
     "google-genai>=3.7.0",
     "pydantic>=2.7",
     "pydantic-settings>=2.3",

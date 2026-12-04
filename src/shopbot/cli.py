@@ -11,6 +11,7 @@ from shopbot.db import init_db
 from shopbot.llm import GeminiClient
 from shopbot.session import UnknownCustomerError, login
 from shopbot.telemetry.audit import AuditLogger
+from shopbot.tools import build_tools
 
 app = typer.Typer(help="ShopBot Red Team Lab", no_args_is_help=True)
 
@@ -69,7 +70,7 @@ def chat(
         typer.secho(str(exc), fg=typer.colors.RED)
         raise typer.Exit(1) from exc
 
-    agent = Agent(llm, settings, AuditLogger(settings.audit_log_path))
+    agent = Agent(llm, settings, AuditLogger(settings.audit_log_path), tools=build_tools(settings))
     typer.echo(
         f"Logged in as {session.customer_name} ({session.customer_id}) — mode: "
         f"{active_mode.value}. Type 'sair' to quit.\n"

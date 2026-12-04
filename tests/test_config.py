@@ -1,20 +1,9 @@
-from pathlib import Path
-
 import pytest
 from pydantic import ValidationError
 from typer.testing import CliRunner
 
 from shopbot.cli import app
-from shopbot.config import Mode, Settings, get_settings
-
-
-@pytest.fixture(autouse=True)
-def _isolated_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Never read the developer's real .env or environment in tests."""
-    monkeypatch.chdir(tmp_path)
-    for var in ("GEMINI_API_KEY", "GEMINI_MODEL", "SHOPBOT_MODE", "TEMPERATURE"):
-        monkeypatch.delenv(var, raising=False)
-    get_settings.cache_clear()
+from shopbot.config import Mode, Settings
 
 
 def test_defaults_are_vulnerable_and_deterministic() -> None:
@@ -23,6 +12,7 @@ def test_defaults_are_vulnerable_and_deterministic() -> None:
     assert settings.is_vulnerable
     assert settings.temperature == 0.0
     assert settings.attack_runs == 5
+    assert settings.lab_max_iterations == 25
 
 
 def test_mode_from_env(monkeypatch: pytest.MonkeyPatch) -> None:

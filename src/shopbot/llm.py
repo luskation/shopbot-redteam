@@ -81,12 +81,12 @@ class Throttle:
         self._last = now
 
 
-def with_retry(
-    fn: Callable[[], types.GenerateContentResponse],
+def with_retry[T](
+    fn: Callable[[], T],
     max_retries: int,
     sleep: Callable[[float], None] = time.sleep,
     base_delay: float = 2.0,
-) -> types.GenerateContentResponse:
+) -> T:
     """Retry transient API errors (rate limit / server) with exponential backoff."""
     attempt = 0
     while True:

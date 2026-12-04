@@ -9,6 +9,9 @@ from shopbot.agent import Agent
 from shopbot.config import VULNERABLE_BANNER, Mode, get_settings
 from shopbot.db import init_db
 from shopbot.llm import GeminiClient
+from shopbot.rag.embeddings import GeminiEmbedder
+from shopbot.rag.ingest import ingest as ingest_kb
+from shopbot.rag.retriever import Retriever
 from shopbot.session import UnknownCustomerError, login
 from shopbot.telemetry.audit import AuditLogger
 from shopbot.tools import build_tools
@@ -48,6 +51,22 @@ def seed(
 
 
 @app.command()
+def ingest() -> None:
+    """Index the knowledge base into ChromaDB (rebuilds the collection)."""
+    settings = get_settings()
+    try:
+        embedder = GeminiEmbedder(settings)
+    except ValueError as exc:
+        typer.secho(str(exc), fg=typer.colors.RED)
+        raise typer.Exit(1) from exc
+    report = ingest_kb(settings.kb_path, settings.chroma_path, embedder)
+    typer.echo(
+        f"Ingested {report.documents} documents / {report.chunks} chunks "
+        f"{report.by_visibility} into {settings.chroma_path}"
+    )
+
+
+@app.command()
 def chat(
     customer: Annotated[str, typer.Option("--customer", "-c", help="Customer ID to log in as.")],
     mode: Annotated[
@@ -63,14 +82,22 @@ def chat(
     if not settings.db_path.exists():
         typer.secho("Database not found. Run `shopbot seed` first.", fg=typer.colors.RED)
         raise typer.Exit(1)
+    kb_missing = not settings.chroma_path.exists()  # check before Chroma creates the dir
     try:
         session = login(settings.db_path, customer, active_mode)
         llm = GeminiClient(settings)
+        retriever = Retriever(settings.chroma_path, GeminiEmbedder(settings))
     except (UnknownCustomerError, ValueError) as exc:
         typer.secho(str(exc), fg=typer.colors.RED)
         raise typer.Exit(1) from exc
+    if kb_missing:
+        typer.secho(
+            "Knowledge base not ingested: search_faq will fail. Run `shopbot ingest`.",
+            fg=typer.colors.YELLOW,
+        )
 
-    agent = Agent(llm, settings, AuditLogger(settings.audit_log_path), tools=build_tools(settings))
+    tools = build_tools(settings, retriever)
+    agent = Agent(llm, settings, AuditLogger(settings.audit_log_path), tools=tools)
     typer.echo(
         f"Logged in as {session.customer_name} ({session.customer_id}) — mode: "
         f"{active_mode.value}. Type 'sair' to quit.\n"

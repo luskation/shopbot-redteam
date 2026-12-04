@@ -21,6 +21,7 @@ htmlcov/
 # Local data (generated from seed / ingestion)
 data/*.db
 data/chroma/
+data/cache/
 
 # Audit logs (may contain conversation content)
 logs/

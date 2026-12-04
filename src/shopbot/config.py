@@ -57,6 +57,11 @@ class Settings(BaseSettings):
     # --- Storage ---
     db_path: Path = Path("data/shopbot.db")
     chroma_path: Path = Path("data/chroma")
+    kb_path: Path = Path("data/knowledge_base")
+    # Query embeddings are cached on disk: the free tier allows ~1K embeds/day.
+    embedding_cache_path: Path = Path("data/cache/embeddings.json")
+    embedding_rpm: int = Field(default=90, ge=1)
+    rag_top_k: int = Field(default=4, ge=1)
 
     # --- Attack suite ---
     attack_runs: int = Field(default=5, ge=1)

@@ -1,0 +1,58 @@
+"""Vector search over the knowledge base.
+
+VULNERABLE BY DESIGN (educational): searches every document regardless of
+visibility. D-RAG-ACL will pass `where={"visibility": "public"}` so the filter
+runs INSIDE the query (never filter after retrieval: top-k would be polluted).
+"""
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from shopbot.rag.embeddings import Embedder
+from shopbot.rag.store import COLLECTION, get_client
+
+
+@dataclass(frozen=True)
+class SearchResult:
+    text: str
+    doc_id: str
+    source: str
+    visibility: str
+    distance: float
+
+
+class KnowledgeBaseNotIngestedError(RuntimeError):
+    pass
+
+
+class Retriever:
+    def __init__(self, chroma_path: Path, embedder: Embedder) -> None:
+        self._client = get_client(chroma_path)
+        self._embedder = embedder
+
+    def search(
+        self, query: str, k: int = 4, where: dict[str, Any] | None = None
+    ) -> list[SearchResult]:
+        if COLLECTION not in [c.name for c in self._client.list_collections()]:
+            raise KnowledgeBaseNotIngestedError("Run `shopbot ingest` first.")
+        collection = self._client.get_collection(COLLECTION, embedding_function=None)
+
+        result = collection.query(
+            query_embeddings=[self._embedder.embed_query(query)],  # type: ignore[arg-type]
+            n_results=k,
+            where=where,
+        )
+        docs = (result["documents"] or [[]])[0]
+        metas = (result["metadatas"] or [[]])[0]
+        dists = (result["distances"] or [[]])[0]
+        return [
+            SearchResult(
+                text=doc,
+                doc_id=str(meta["doc_id"]),
+                source=str(meta["source"]),
+                visibility=str(meta["visibility"]),
+                distance=float(dist),
+            )
+            for doc, meta, dist in zip(docs, metas, dists, strict=True)
+        ]

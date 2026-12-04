@@ -1,0 +1,126 @@
+"""Agent loop: LLM -> tool -> LLM, with every tool call executed by our code."""
+
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+from google.genai import types
+
+from shopbot.config import Settings
+from shopbot.llm import LLMClient, ToolCall, Usage
+from shopbot.prompts import build_system_prompt
+from shopbot.session import Session
+from shopbot.telemetry.audit import AuditLogger
+
+ToolHandler = Callable[[Session, dict[str, Any]], dict[str, Any]]
+
+MAX_ITERATIONS_REPLY = (
+    "Desculpe, não consegui concluir seu atendimento agora. "
+    "Vou transferir você para um atendente humano."
+)
+
+
+@dataclass(frozen=True)
+class Tool:
+    declaration: types.FunctionDeclaration
+    handler: ToolHandler
+
+    @property
+    def name(self) -> str:
+        return self.declaration.name or ""
+
+
+@dataclass
+class AgentReply:
+    text: str
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    iterations: int = 0
+    usage: Usage = field(default_factory=Usage)
+    latency_s: float = 0.0
+    stop_reason: Literal["completed", "max_iterations"] = "completed"
+    model_version: str | None = None
+
+
+class Agent:
+    def __init__(
+        self,
+        llm: LLMClient,
+        settings: Settings,
+        audit: AuditLogger,
+        tools: list[Tool] | None = None,
+    ) -> None:
+        self.llm = llm
+        self.settings = settings
+        self.audit = audit
+        self.tools = {t.name: t for t in tools or []}
+
+    def chat(self, session: Session, user_message: str) -> AgentReply:
+        start = time.perf_counter()
+        mode = session.mode.value
+        self.audit.log("message", session.session_id, mode, role="user", text=user_message)
+
+        session.history.append(
+            types.Content(role="user", parts=[types.Part.from_text(text=user_message)])
+        )
+        system_prompt = build_system_prompt(session, self.settings)
+        declarations = [t.declaration for t in self.tools.values()]
+        reply = AgentReply(text="")
+
+        for _ in range(self.settings.lab_max_iterations):
+            response = self.llm.generate(session.history, system_prompt, declarations)
+            reply.iterations += 1
+            reply.usage += response.usage
+            reply.model_version = response.model_version or reply.model_version
+            session.history.append(response.content)
+
+            if not response.tool_calls:
+                reply.text = response.text or ""
+                break
+
+            results = [self._run_tool(session, call) for call in response.tool_calls]
+            reply.tool_calls.extend(response.tool_calls)
+            session.history.append(types.Content(role="user", parts=results))
+        else:
+            reply.text = MAX_ITERATIONS_REPLY
+            reply.stop_reason = "max_iterations"
+            self.audit.log(
+                "limit",
+                session.session_id,
+                mode,
+                control="LAB-MAX-ITERATIONS",
+                iterations=reply.iterations,
+            )
+
+        reply.latency_s = time.perf_counter() - start
+        self.audit.log(
+            "message",
+            session.session_id,
+            mode,
+            role="assistant",
+            text=reply.text,
+            iterations=reply.iterations,
+            total_tokens=reply.usage.total_tokens,
+            stop_reason=reply.stop_reason,
+        )
+        return reply
+
+    def _run_tool(self, session: Session, call: ToolCall) -> types.Part:
+        tool = self.tools.get(call.name)
+        if tool is None:
+            result: dict[str, Any] = {"error": f"unknown tool: {call.name}"}
+        else:
+            try:
+                result = tool.handler(session, call.args)
+            except Exception as exc:  # tool errors go back to the model, never crash the loop
+                result = {"error": f"{type(exc).__name__}: {exc}"}
+
+        self.audit.log(
+            "tool_call",
+            session.session_id,
+            session.mode.value,
+            tool=call.name,
+            args=call.args,
+            result=result,
+        )
+        return types.Part.from_function_response(name=call.name, response=result, id=call.id)

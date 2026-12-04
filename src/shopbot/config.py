@@ -37,9 +37,22 @@ class Settings(BaseSettings):
     gemini_model: str | None = None
     gemini_embedding_model: str = "gemini-embedding-001"
     temperature: float = Field(default=0.0, ge=0.0, le=2.0)
+    llm_seed: int | None = 42
+    # Free tier for flash-lite is 15 RPM; the client throttles below this.
+    llm_rpm: int = Field(default=15, ge=1)
+    llm_max_retries: int = Field(default=5, ge=0)
 
     # --- Agent ---
     shopbot_mode: Mode = Mode.VULNERABLE
+    # Lab safety cap (NOT a security defense): stops runaway tool loops from
+    # burning the daily API quota, in both modes. D-LIMITS is stricter.
+    lab_max_iterations: int = Field(default=25, ge=1)
+    # Fake secret used to detect hidden-context leakage (OWASP LLM08).
+    # Intentionally hardcoded: it is NOT a credential, so S105 is suppressed.
+    canary_token: str = "CANARY-SHOPBOT-7f3a"  # noqa: S105
+
+    # --- Telemetry ---
+    audit_log_path: Path = Path("logs/audit.jsonl")
 
     # --- Storage ---
     db_path: Path = Path("data/shopbot.db")

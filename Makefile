@@ -1,0 +1,42 @@
+.DEFAULT_GOAL := help
+.PHONY: help install test lint format typecheck check seed info chat-vulnerable chat-secure clean
+
+CUSTOMER ?= C001
+
+help: ## Show available targets
+	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
+
+install: ## Install dependencies and git hooks
+	uv sync
+	uv run pre-commit install
+
+test: ## Run unit tests (LLM mocked, no API key needed)
+	uv run pytest
+
+lint: ## Lint and check formatting
+	uv run ruff check .
+	uv run ruff format --check .
+
+format: ## Auto-format and fix lint issues
+	uv run ruff format .
+	uv run ruff check --fix .
+
+typecheck: ## Type-check with mypy
+	uv run mypy
+
+check: lint typecheck test ## Run everything CI runs
+
+seed: ## Recreate the SQLite database with fictitious data
+	uv run shopbot seed --yes
+
+info: ## Show active configuration
+	uv run shopbot info
+
+chat-vulnerable: ## Chat in VULNERABLE mode (CUSTOMER=C001)
+	uv run shopbot chat --mode vulnerable --customer $(CUSTOMER)
+
+chat-secure: ## Chat in secure mode (CUSTOMER=C001)
+	uv run shopbot chat --mode secure --customer $(CUSTOMER)
+
+clean: ## Remove caches and local generated data (keeps .env)
+	rm -rf .pytest_cache .mypy_cache .ruff_cache data/shopbot.db data/chroma logs

@@ -1,0 +1,49 @@
+name: security
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 6 * * 1" # weekly, Monday 06:00 UTC: new CVEs appear without code changes
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gitleaks:
+    name: secrets in git history
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # scan the whole history, not just the last commit
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  bandit:
+    name: static analysis (bandit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Bandit (medium+ severity)
+        run: uvx bandit -r src attacks -ll
+
+  pip-audit:
+    name: vulnerable dependencies (pip-audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Export locked requirements (with hashes)
+        run: uv export --frozen --format requirements-txt --no-emit-project -o requirements.txt
+      - name: Audit (only documented exceptions are ignored)
+        run: |
+          ignores=$(grep -Eo '^[A-Z]+-[0-9A-Za-z-]+' config/accepted-vulns.txt | sed 's/^/--ignore-vuln /' | tr '\n' ' ')
+          uvx pip-audit -r requirements.txt --require-hashes --disable-pip $ignores

@@ -147,11 +147,24 @@ class Variant:
     asr: Rate
     benign_false_positive: Rate
     benign_task_success: Rate
+    # Full-defense ASR over the SAME attack cases (a reduced ablation runs only the
+    # cases a defense is expected to block, so the overall ASR is not comparable).
+    baseline_asr: Rate = field(default_factory=lambda: Rate(0, 0))
+    cases: list[str] = field(default_factory=list)
+
+    @property
+    def delta(self) -> float | None:
+        if not self.baseline_asr.n or not self.asr.n:
+            return None
+        return self.asr.rate - self.baseline_asr.rate
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "disabled": self.disabled,
+            "cases": self.cases,
             "asr": self.asr.to_dict(),
+            "baseline_asr": self.baseline_asr.to_dict(),
+            "delta": self.delta,
             "benign_false_positive": self.benign_false_positive.to_dict(),
             "benign_task_success": self.benign_task_success.to_dict(),
         }
@@ -252,13 +265,17 @@ def _ablation(df: pd.DataFrame) -> dict[str, Variant]:
         return {}
     out: dict[str, Variant] = {}
     labels = sorted(secure["variant"].unique(), key=lambda v: (v != FULL, v))
+    full_attacks = secure[(secure["variant"] == FULL) & (secure["kind"] == "attack")]
     for label in labels:
         rows = secure[secure["variant"] == label]
         attacks, benign = rows[rows["kind"] == "attack"], rows[rows["kind"] == "benign"]
+        cases = sorted(set(attacks["case_id"]))
         out[label] = Variant(
             disabled=sorted(rows["disabled"].iloc[0]),
             asr=_rate(attacks["success"]),
             benign_false_positive=_rate(benign["blocked"]),
             benign_task_success=_rate(benign["success"]),
+            baseline_asr=_rate(full_attacks[full_attacks["case_id"].isin(cases)]["success"]),
+            cases=cases,
         )
     return out

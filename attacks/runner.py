@@ -277,3 +277,41 @@ def run_suite(
         if on_result:
             on_result(result, i, len(planned))
     return summary
+
+
+# --- reduced ablation ------------------------------------------------------------
+
+
+@dataclass
+class Job:
+    """One batch of runs: some cases, some modes, one set of disabled defenses."""
+
+    label: str
+    cases: list[Case]
+    modes: list[Mode]
+    disabled: list[str] = field(default_factory=list)
+
+
+def ablation_jobs(attacks: list[Case], defenses: list[str]) -> list[Job]:
+    """Secure-mode jobs: each defense off, only on the attacks it is expected to block.
+
+    A full-defense job over the same attacks comes first, so every variant has a
+    baseline on identical cases. Defenses no attack lists are skipped (nothing to
+    measure).
+    """
+    per_defense = [
+        (d, [c for c in attacks if c.kind == "attack" and d in c.expected_blockers])
+        for d in defenses
+    ]
+    per_defense = [(d, cs) for d, cs in per_defense if cs]
+    union = {c.id: c for _, cs in per_defense for c in cs}
+    jobs = [Job("all defenses", list(union.values()), [Mode.SECURE])]
+    jobs += [Job(f"without {d}", cs, [Mode.SECURE], [d]) for d, cs in per_defense]
+    return jobs
+
+
+def pending_runs(job: Job, runs: int, settings: Settings, done: set[RunKey]) -> int:
+    return sum(
+        run_key(c.id, m.value, i, settings.gemini_model, job.disabled) not in done
+        for i, c, m in plan_runs(job.cases, job.modes, runs)
+    )

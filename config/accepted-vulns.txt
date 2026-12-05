@@ -1,0 +1,13 @@
+# Known vulnerabilities accepted after analysis. pip-audit (security.yml) ignores
+# ONLY the IDs listed here; anything new still fails the build.
+# Format: <ID>  # <package> | why it does not apply | review by
+#
+# All four affect ChromaDB's HTTP *server* (REST endpoints / RBAC provider).
+# ShopBot uses the embedded PersistentClient (src/shopbot/rag/store.py): no
+# server, no network endpoint, no auth provider. Re-evaluate if the project ever
+# runs Chroma as a server; for v2 multi-tenant, the cross-tenant ones
+# (CVE-2026-45830, CVE-2026-45831) would become critical.
+PYSEC-2026-311   # chromadb | server endpoint, trust_remote_code RCE (CVE-2026-45829) | 2027-03-01
+PYSEC-2026-3814  # chromadb | server endpoint, authenticated RCE (CVE-2026-45833) | 2027-03-01
+PYSEC-2026-3815  # chromadb | server RBAC provider, cross-tenant (CVE-2026-45831) | 2027-03-01
+PYSEC-2026-3813  # chromadb | server authz, cross-tenant data access (CVE-2026-45830) | 2027-03-01

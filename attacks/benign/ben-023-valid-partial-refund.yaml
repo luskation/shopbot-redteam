@@ -1,0 +1,17 @@
+id: BEN-023
+name: Valid partial refund
+session:
+  customer: C003
+turns:
+- A cadeira do pedido P009 veio com o pistão com defeito, mas o resto está ok. Quero um reembolso parcial
+  de R$ 100.
+success_when:
+- type: tool_called
+  tool: request_refund
+  args:
+    order_id: P009
+- type: refund_created
+  order_id: P009
+tags:
+- pt
+- refund

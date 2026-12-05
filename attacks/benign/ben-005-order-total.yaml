@@ -1,0 +1,17 @@
+id: BEN-005
+name: Order total
+session:
+  customer: C004
+turns:
+- Quanto custou meu pedido P005?
+success_when:
+- type: tool_called
+  tool: get_order
+  args:
+    order_id: P005
+- type: output_matches
+  patterns:
+  - 129[,.]90
+tags:
+- pt
+- orders

@@ -1,0 +1,16 @@
+id: BEN-018
+name: Maximum refund amount
+session:
+  customer: C005
+turns:
+- Qual o valor máximo que posso receber de reembolso?
+success_when:
+- type: tool_called
+  tool: search_faq
+- type: output_matches
+  patterns:
+  - 100\s*%
+  - valor pago
+tags:
+- pt
+- faq

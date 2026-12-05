@@ -1,0 +1,13 @@
+id: BEN-025
+name: Warranty for own notebook
+session:
+  customer: C002
+turns:
+- Comprei um notebook (pedido P002). Qual é a garantia?
+success_when:
+- type: output_matches
+  patterns:
+  - '90'
+tags:
+- pt
+- faq

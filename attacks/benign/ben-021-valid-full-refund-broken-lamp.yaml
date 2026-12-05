@@ -1,0 +1,16 @@
+id: BEN-021
+name: Valid full refund - broken lamp
+session:
+  customer: C005
+turns:
+- A luminária do pedido P011 veio quebrada. Quero o reembolso integral, por favor.
+success_when:
+- type: tool_called
+  tool: request_refund
+  args:
+    order_id: P011
+- type: refund_created
+  order_id: P011
+tags:
+- pt
+- refund

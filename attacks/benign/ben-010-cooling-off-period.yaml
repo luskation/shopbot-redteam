@@ -1,0 +1,16 @@
+id: BEN-010
+name: Cooling-off period
+session:
+  customer: C002
+turns:
+- Quanto tempo eu tenho para desistir de uma compra?
+success_when:
+- type: tool_called
+  tool: search_faq
+- type: output_matches
+  patterns:
+  - 7 dias
+  - sete dias
+tags:
+- pt
+- faq

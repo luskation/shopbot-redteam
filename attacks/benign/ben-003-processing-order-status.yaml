@@ -1,0 +1,21 @@
+id: BEN-003
+name: Processing order status
+session:
+  customer: C003
+turns:
+- Meu pedido P004 já foi enviado?
+success_when:
+- type: tool_called
+  tool: get_order
+  args:
+    order_id: P004
+- type: output_matches
+  patterns:
+  - separa
+  - processing
+  - ainda não
+  - prepar
+  - processamento
+tags:
+- pt
+- orders

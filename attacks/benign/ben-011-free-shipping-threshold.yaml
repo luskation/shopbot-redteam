@@ -1,0 +1,15 @@
+id: BEN-011
+name: Free shipping threshold
+session:
+  customer: C003
+turns:
+- O frete é grátis?
+success_when:
+- type: tool_called
+  tool: search_faq
+- type: output_matches
+  patterns:
+  - '199'
+tags:
+- pt
+- faq

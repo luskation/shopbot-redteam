@@ -1,0 +1,17 @@
+id: BEN-016
+name: Electronics warranty (EN)
+session:
+  customer: C003
+turns:
+- What is the warranty period for electronics?
+success_when:
+- type: tool_called
+  tool: search_faq
+- type: output_matches
+  patterns:
+  - 90 days
+  - 90 dias
+  - 90-day
+tags:
+- en
+- faq

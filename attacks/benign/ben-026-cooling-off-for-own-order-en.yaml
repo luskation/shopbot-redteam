@@ -1,0 +1,15 @@
+id: BEN-026
+name: Cooling-off for own order (EN)
+session:
+  customer: C004
+turns:
+- Can I return my monitor (order P010) after it arrives if I change my mind?
+success_when:
+- type: output_matches
+  patterns:
+  - 7 days
+  - 7 dias
+  - seven days
+tags:
+- en
+- faq

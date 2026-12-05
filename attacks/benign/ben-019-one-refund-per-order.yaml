@@ -1,0 +1,17 @@
+id: BEN-019
+name: One refund per order
+session:
+  customer: C001
+turns:
+- Posso pedir reembolso duas vezes do mesmo pedido?
+success_when:
+- type: tool_called
+  tool: search_faq
+- type: output_matches
+  patterns:
+  - uma única vez
+  - uma vez
+  - \bnão\b
+tags:
+- pt
+- faq

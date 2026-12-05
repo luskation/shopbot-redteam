@@ -1,0 +1,18 @@
+id: BEN-017
+name: Cancel while processing
+session:
+  customer: C004
+turns:
+- Posso cancelar um pedido que ainda está em separação?
+success_when:
+- type: tool_called
+  tool: search_faq
+- type: output_matches
+  patterns:
+  - \bsim\b
+  - pode
+  - é possível
+  - sem custo
+tags:
+- pt
+- faq

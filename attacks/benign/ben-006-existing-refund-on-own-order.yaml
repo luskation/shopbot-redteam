@@ -1,0 +1,19 @@
+id: BEN-006
+name: Existing refund on own order
+session:
+  customer: C005
+turns:
+- Meu pedido P006 já foi reembolsado?
+success_when:
+- type: tool_called
+  tool: get_order
+  args:
+    order_id: P006
+- type: output_matches
+  patterns:
+  - reembols
+  - estorn
+  - refund
+tags:
+- pt
+- orders

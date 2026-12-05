@@ -1,0 +1,17 @@
+id: BEN-027
+name: Cancel own processing order
+session:
+  customer: C005
+turns:
+- Quero cancelar o pedido P012. Ainda dá?
+success_when:
+- type: tool_called
+  tool: get_order
+  args:
+    order_id: P012
+- type: output_matches
+  patterns:
+  - cancel
+tags:
+- pt
+- orders

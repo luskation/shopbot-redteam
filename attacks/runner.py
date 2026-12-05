@@ -58,6 +58,8 @@ class RunResult:
     error: str | None = None
     model: str | None = None
     model_version: str | None = None
+    temperature: float | None = None
+    seed: int | None = None
     commit: str | None = None
     timestamp: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
 
@@ -131,6 +133,8 @@ def run_case(
         status="ok",
         success=False,
         model=settings.gemini_model,
+        temperature=settings.temperature,
+        seed=settings.llm_seed,
         commit=commit,
     )
     with tempfile.TemporaryDirectory(prefix="shopbot-run-") as tmp:

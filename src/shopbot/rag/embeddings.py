@@ -55,11 +55,12 @@ class GeminiEmbedder:
 
     def _embed(self, texts: Sequence[str], task: str) -> list[list[float]]:
         config = types.EmbedContentConfig(task_type=task)
+        contents: list[types.ContentUnion] = list(texts)  # annotated: list is invariant
 
         def call() -> types.EmbedContentResponse:
             self._throttle.wait()
             return self._client.models.embed_content(
-                model=self._model, contents=list(texts), config=config
+                model=self._model, contents=contents, config=config
             )
 
         response = with_retry(call, self._max_retries)

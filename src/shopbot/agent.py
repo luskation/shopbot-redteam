@@ -8,7 +8,7 @@ from typing import Any, Literal
 from google.genai import types
 
 from shopbot.config import Settings
-from shopbot.defenses import DefenseRegistry, PolicyViolation, canary, output_guard
+from shopbot.defenses import DefenseRegistry, PolicyViolation, canary, grounding, output_guard
 from shopbot.defenses.input_guard import check_input
 from shopbot.defenses.spotlight import AUDIT_KEY
 from shopbot.llm import LLMClient, ToolCall, Usage
@@ -133,8 +133,9 @@ class Agent:
         return reply
 
     def _guard_output(self, session: Session, reply: "AgentReply") -> None:
-        """Output-side defenses on the final reply: D-CANARY, then D-OUTPUT-GUARD."""
+        """Output-side defenses on the final reply: D-CANARY, D-GROUNDING, D-OUTPUT-GUARD."""
         self._check_canary(session, reply)
+        self._check_grounding(session, reply)
         if output_guard.is_active(self.defenses, session):
             clean, actions = output_guard.sanitize(reply.text, session, self.settings.db_path)
             if actions:
@@ -155,6 +156,22 @@ class Agent:
             session.history[-1] = types.Content(
                 role="model", parts=[types.Part.from_text(text=text)]
             )
+
+    def _check_grounding(self, session: Session, reply: "AgentReply") -> None:
+        if reply.stop_reason != "completed" or not grounding.is_active(self.defenses, session):
+            return
+        missing = grounding.check(reply.text, session)
+        if not missing:
+            return
+        self.audit.log(
+            "blocked",
+            session.session_id,
+            session.mode.value,
+            defense=grounding.ID,
+            reason=f"claims not found in tool results: {', '.join(missing)}",
+        )
+        reply.text = grounding.PUBLIC_MESSAGE
+        self._replace_last_model_turn(session, reply.text)
 
     def _check_canary(self, session: Session, reply: "AgentReply") -> None:
         if not canary.is_active(self.defenses, session):

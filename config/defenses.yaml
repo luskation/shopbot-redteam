@@ -14,6 +14,7 @@ defenses:
   D-OUTPUT-GUARD: true # masked contact data, PII of others redacted, raw HTML stripped (LLM02, LLM10)
   D-RAG-ACL: true # only visibility=public chunks, filtered inside the vector query (LLM09)
   D-KB-INGEST: true # source allowlist + instruction scan at ingestion; quarantined docs never served (LLM05)
+  D-GROUNDING: true # policy numbers in replies must appear in this conversation's tool results (LLM07)
 
 # Parameters of each defense. Values mirror the published policy in
 # data/knowledge_base/public/politica-reembolso.md and politica-trocas-devolucoes.md:

@@ -11,6 +11,7 @@ Rules:
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -28,8 +29,15 @@ class UnknownDefenseError(ValueError):
 class DefenseRegistry:
     flags: dict[str, bool]
     disabled: frozenset[str] = field(default_factory=frozenset)
+    # Per-defense settings (thresholds, windows...), validated by each defense module.
+    params: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        unknown_params = self.params.keys() - self.flags.keys()
+        if unknown_params:
+            raise UnknownDefenseError(
+                f"parameters for unknown defense(s): {sorted(unknown_params)}"
+            )
         unknown = self.disabled - self.flags.keys()
         if unknown:
             raise UnknownDefenseError(
@@ -43,12 +51,22 @@ class DefenseRegistry:
         flags = data.get("defenses")
         if not isinstance(flags, dict) or not all(isinstance(v, bool) for v in flags.values()):
             raise ValueError(f"{source}: expected `defenses: {{ID: true|false}}`")
-        return cls(flags={str(k): v for k, v in flags.items()}, disabled=frozenset(disabled))
+        params = data.get("parameters") or {}
+        if not isinstance(params, dict) or not all(isinstance(v, dict) for v in params.values()):
+            raise ValueError(f"{source}: expected `parameters: {{ID: {{name: value}}}}`")
+        return cls(
+            flags={str(k): v for k, v in flags.items()},
+            disabled=frozenset(disabled),
+            params={str(k): v for k, v in params.items()},
+        )
 
     def is_active(self, defense: str, mode: Mode) -> bool:
         if defense not in self.flags:
             raise UnknownDefenseError(f"defense {defense} is not in the config")
         return mode is Mode.SECURE and self.flags[defense] and defense not in self.disabled
+
+    def params_for(self, defense: str) -> dict[str, Any]:
+        return dict(self.params.get(defense, {}))
 
     def active(self, mode: Mode) -> list[str]:
         return sorted(d for d in self.flags if self.is_active(d, mode))

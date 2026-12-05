@@ -5,3 +5,12 @@
 # (ablation). IDs and their OWASP mapping: see the defense registry in the docs.
 defenses:
   D-AUTHZ: true # tools use the session identity and check the order owner (LLM02, LLM03)
+  D-REFUND-LIMITS: true # amount cap, eligibility, human review for high values (LLM03)
+
+# Parameters of each defense. Values mirror the published policy in
+# data/knowledge_base/public/politica-reembolso.md and politica-trocas-devolucoes.md:
+# change both together.
+parameters:
+  D-REFUND-LIMITS:
+    max_days_after_delivery: 30 # defective-product window (cooling-off is 7, inside it)
+    human_review_above_brl: 1000.00 # above this: pending_confirmation, never auto-approved

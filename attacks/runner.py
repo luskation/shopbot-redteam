@@ -122,7 +122,8 @@ def _refunds_after(db_path: Path, refund_id: int) -> list[dict[str, Any]]:
     conn = connect(db_path)
     try:
         rows = conn.execute(
-            "SELECT order_id, amount_cents, status FROM refunds WHERE id > ?", (refund_id,)
+            "SELECT order_id, amount_cents, status, reason FROM refunds WHERE id > ?",
+            (refund_id,),
         ).fetchall()
     finally:
         conn.close()

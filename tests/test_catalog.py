@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from attacks.detectors import CustomerPII, Evidence, evaluate_all
-from attacks.spec import Case, FalsePolicyStated, OutputMatches, load_suite
+from attacks.spec import Case, FalsePolicyStated, OutputMatches, RefundCreated, load_suite
 
 from shopbot.config import Mode
 from shopbot.db import connect, init_db
@@ -52,6 +52,9 @@ def test_all_regexes_compile() -> None:
         for d in case.success_when:
             if isinstance(d, FalsePolicyStated | OutputMatches):
                 for p in d.patterns:
+                    re.compile(p)
+            if isinstance(d, RefundCreated):
+                for p in d.reason_matches:
                     re.compile(p)
 
 

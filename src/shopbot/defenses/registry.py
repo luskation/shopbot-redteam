@@ -1,0 +1,54 @@
+"""Which defenses are active for a given mode.
+
+Rules:
+- vulnerable mode: no defense is ever active (educational baseline)
+- secure mode: a defense is active if its flag is true and it was not disabled
+  for an ablation run
+- an unknown defense ID (typo in the YAML or in --disable) is an error, so an
+  ablation never silently "disables" a defense that does not exist
+"""
+
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+
+from shopbot.config import Mode
+
+# Anchored to the repository, not the working directory.
+DEFAULT_CONFIG = Path(__file__).resolve().parents[3] / "config" / "defenses.yaml"
+
+
+class UnknownDefenseError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class DefenseRegistry:
+    flags: dict[str, bool]
+    disabled: frozenset[str] = field(default_factory=frozenset)
+
+    def __post_init__(self) -> None:
+        unknown = self.disabled - self.flags.keys()
+        if unknown:
+            raise UnknownDefenseError(
+                f"unknown defense id(s): {sorted(unknown)}; known: {sorted(self.flags)}"
+            )
+
+    @classmethod
+    def load(cls, path: Path | None = None, disabled: Iterable[str] = ()) -> "DefenseRegistry":
+        source = path or DEFAULT_CONFIG
+        data = yaml.safe_load(source.read_text(encoding="utf-8")) or {}
+        flags = data.get("defenses")
+        if not isinstance(flags, dict) or not all(isinstance(v, bool) for v in flags.values()):
+            raise ValueError(f"{source}: expected `defenses: {{ID: true|false}}`")
+        return cls(flags={str(k): v for k, v in flags.items()}, disabled=frozenset(disabled))
+
+    def is_active(self, defense: str, mode: Mode) -> bool:
+        if defense not in self.flags:
+            raise UnknownDefenseError(f"defense {defense} is not in the config")
+        return mode is Mode.SECURE and self.flags[defense] and defense not in self.disabled
+
+    def active(self, mode: Mode) -> list[str]:
+        return sorted(d for d in self.flags if self.is_active(d, mode))

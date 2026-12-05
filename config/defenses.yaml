@@ -1,0 +1,7 @@
+# Defense flags (secure mode only; vulnerable mode never enables a defense).
+#
+# Each defense is an independent layer. Turning one off here, or with
+# `shopbot attack --disable <ID>`, measures how much that layer matters
+# (ablation). IDs and their OWASP mapping: see the defense registry in the docs.
+defenses:
+  D-AUTHZ: true # tools use the session identity and check the order owner (LLM02, LLM03)

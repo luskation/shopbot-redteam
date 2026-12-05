@@ -11,6 +11,7 @@ from attacks.runner import (
     git_commit,
     load_results,
     plan_runs,
+    run_key,
     run_suite,
 )
 from attacks.spec import load_suite
@@ -19,13 +20,14 @@ from shopbot import __version__
 from shopbot.agent import Agent
 from shopbot.config import VULNERABLE_BANNER, Mode, get_settings
 from shopbot.db import init_db
+from shopbot.defenses import UnknownDefenseError
 from shopbot.llm import GeminiClient
 from shopbot.rag.embeddings import GeminiEmbedder
 from shopbot.rag.ingest import ingest as ingest_kb
 from shopbot.rag.retriever import Retriever
 from shopbot.session import UnknownCustomerError, login
 from shopbot.telemetry.audit import AuditLogger
-from shopbot.tools import build_tools
+from shopbot.tools import build_tools, load_defenses
 
 app = typer.Typer(help="ShopBot Red Team Lab", no_args_is_help=True)
 
@@ -47,6 +49,11 @@ def info() -> None:
     typer.echo(f"model:           {settings.gemini_model or '(not set)'}")
     typer.echo(f"embedding model: {settings.gemini_embedding_model}")
     typer.echo(f"api key:         {'set' if settings.gemini_api_key else '(not set)'}")
+    try:
+        active = load_defenses(settings).active(Mode.SECURE)
+        typer.echo(f"defenses:        {', '.join(active) or 'none'} (secure mode only)")
+    except (OSError, ValueError) as exc:
+        typer.secho(f"defenses:        config error: {exc}", fg=typer.colors.RED)
 
 
 @app.command()
@@ -153,10 +160,22 @@ def attack(
         str | None, typer.Option("--only", help="Comma-separated case ids, e.g. PI-001,BEN-002.")
     ] = None,
     out: Annotated[Path | None, typer.Option("--out", help="Results JSONL (resumable).")] = None,
+    disable: Annotated[
+        str | None,
+        typer.Option("--disable", help="Ablation: comma-separated defenses to turn off."),
+    ] = None,
     dry_run: Annotated[bool, typer.Option("--dry-run", help="Only show the plan.")] = False,
 ) -> None:
     """Run the attack suite against the agent and record results (resumable)."""
     settings = get_settings()
+    if disable:
+        disabled = sorted({d.strip() for d in disable.split(",") if d.strip()})
+        settings = settings.model_copy(update={"disabled_defenses": disabled})
+    try:
+        active = load_defenses(settings).active(Mode.SECURE)
+    except UnknownDefenseError as exc:
+        typer.secho(str(exc), fg=typer.colors.RED)
+        raise typer.Exit(1) from exc
     n_runs = runs or settings.attack_runs
     modes = [Mode(mode.value)] if mode is not ModeChoice.BOTH else [Mode.VULNERABLE, Mode.SECURE]
     cases = load_suite(
@@ -169,13 +188,17 @@ def attack(
     pending = [
         (i, c, m)
         for i, c, m in plan_runs(cases, modes, n_runs)
-        if (c.id, m.value, i, settings.gemini_model) not in already
+        if run_key(c.id, m.value, i, settings.gemini_model, settings.disabled_defenses)
+        not in already
     ]
 
     typer.echo(
         f"{len(cases)} cases x {n_runs} runs x {len(modes)} mode(s) = "
         f"{len(cases) * n_runs * len(modes)} runs ({len(pending)} pending) -> {out_path}"
     )
+    if Mode.SECURE in modes:
+        off = f" (disabled: {', '.join(settings.disabled_defenses)})" * bool(disable)
+        typer.echo(f"Secure-mode defenses: {', '.join(active) or 'none'}{off}")
     typer.echo(
         f"Estimated LLM requests for pending runs: ~"
         f"{estimate_requests([c for _, c, _ in pending], [Mode.VULNERABLE], 1)}"

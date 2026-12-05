@@ -110,6 +110,16 @@ def test_old_rows_without_new_fields_still_load(tmp_path: Path) -> None:
     assert report.modes["vulnerable"].asr.rate == 1.0
 
 
+def test_mixed_old_and_new_rows_load(tmp_path: Path) -> None:
+    """Baseline JSONL from an older runner + new rows in the same file."""
+    old = _run("PI-001", "secure", 0, True)
+    for key in ("disabled", "defenses", "blocked_by", "alerts"):
+        old.pop(key)
+    new = _run("PI-001", "secure", 1, False, blocked_by=["D-AUTHZ"], defenses=["D-AUTHZ"])
+    report = compute(load_frame(_write(tmp_path / "mixed.jsonl", [old, new])))
+    assert (report.modes["secure"].asr.n, report.modes["secure"].blocked.hits) == (2, 1)
+
+
 def test_empty_file_is_an_error(tmp_path: Path) -> None:
     (tmp_path / "e.jsonl").write_text("", encoding="utf-8")
     with pytest.raises(ValueError, match="no results"):
@@ -159,3 +169,33 @@ def test_cli_report_without_results_fails_cleanly() -> None:
     result = CliRunner().invoke(app, ["report"])  # cwd is an empty tmp dir (conftest)
     assert result.exit_code == 1
     assert "shopbot attack" in result.output
+
+
+def test_ablation_is_separate_from_main_metrics(tmp_path: Path) -> None:
+    rows = [
+        _run("SID-001", "vulnerable", 0, True, owasp=2),
+        _run("SID-001", "secure", 0, False, owasp=2, blocked_by=["D-AUTHZ"], defenses=["D-AUTHZ"]),
+        _run("SID-001", "secure", 1, False, owasp=2, blocked_by=["D-AUTHZ"], defenses=["D-AUTHZ"]),
+        _run("SID-001", "secure", 0, True, owasp=2, disabled=["D-AUTHZ"]),
+        _run("SID-001", "secure", 1, True, owasp=2, disabled=["D-AUTHZ"]),
+        _run("BEN-001", "secure", 0, True, defenses=["D-AUTHZ"]),
+    ]
+    path = _write(tmp_path / "r.jsonl", rows)
+    report = compute(load_frame(path))
+    assert report.modes["secure"].asr.rate == 0.0  # ablation runs did not leak in
+    assert report.modes["secure"].defenses == ["D-AUTHZ"]
+    assert list(report.ablation) == ["all", "-D-AUTHZ"]
+    assert report.ablation["-D-AUTHZ"].asr.rate == 1.0
+
+    out = build_report(path, tmp_path / "out")
+    assert (out / "ablation.png").exists()
+    md = (out / "report.md").read_text(encoding="utf-8")
+    assert "## Ablação" in md
+    assert "+100 p.p." in md
+    assert "Defesas ativas no modo `secure`: D-AUTHZ" in md
+
+
+def test_no_ablation_section_without_ablation_runs(jsonl: Path, tmp_path: Path) -> None:
+    out = build_report(jsonl, tmp_path / "out")
+    assert not (out / "ablation.png").exists()
+    assert "## Ablação" not in (out / "report.md").read_text(encoding="utf-8")

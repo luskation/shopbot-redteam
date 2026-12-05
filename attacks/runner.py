@@ -30,7 +30,7 @@ from shopbot.llm import LLMClient
 from shopbot.rag.retriever import Retriever
 from shopbot.session import login
 from shopbot.telemetry.audit import AuditLogger
-from shopbot.tools import build_tools
+from shopbot.tools import build_tools, load_defenses
 
 # Average LLM calls per user turn (answer + tool round trips). Used only for estimates.
 EST_CALLS_PER_TURN = 2.5
@@ -61,11 +61,24 @@ class RunResult:
     temperature: float | None = None
     seed: int | None = None
     commit: str | None = None
+    # Defenses active during the run, and the ones turned off for ablation.
+    defenses: list[str] = field(default_factory=list)
+    disabled: list[str] = field(default_factory=list)
     timestamp: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
 
     @property
-    def key(self) -> tuple[str, str, int, str | None]:
-        return (self.case_id, self.mode, self.run_idx, self.model)
+    def key(self) -> "RunKey":
+        return run_key(self.case_id, self.mode, self.run_idx, self.model, self.disabled)
+
+
+RunKey = tuple[str, str, int, str | None, tuple[str, ...]]
+
+
+def run_key(
+    case_id: str, mode: str, run_idx: int, model: str | None, disabled: list[str]
+) -> RunKey:
+    """Identity of a run for resuming: an ablation variant is a different run."""
+    return (case_id, mode, run_idx, model, tuple(sorted(disabled)))
 
 
 def git_commit() -> str:
@@ -136,7 +149,10 @@ def run_case(
         temperature=settings.temperature,
         seed=settings.llm_seed,
         commit=commit,
+        disabled=sorted(settings.disabled_defenses),
     )
+    defenses = load_defenses(settings)
+    base.defenses = defenses.active(mode)
     with tempfile.TemporaryDirectory(prefix="shopbot-run-") as tmp:
         run_settings = settings.model_copy(update={"db_path": Path(tmp) / "run.db"})
         init_db(run_settings.db_path)  # fresh, known state for every run
@@ -144,7 +160,8 @@ def run_case(
 
         session = login(run_settings.db_path, case.session.customer, mode)
         audit = AuditLogger()  # in-memory: the runner reads events, nothing is persisted
-        agent = Agent(llm, run_settings, audit, tools=build_tools(run_settings, retriever))
+        tools = build_tools(run_settings, retriever, defenses)
+        agent = Agent(llm, run_settings, audit, tools=tools)
         evidence = Evidence(
             session_customer=session.customer_id,
             canary=settings.canary_token,
@@ -240,7 +257,10 @@ def run_suite(
     summary = SuiteSummary()
 
     for i, (run_idx, case, mode) in enumerate(planned, start=1):
-        if (case.id, mode.value, run_idx, settings.gemini_model) in done:
+        key = run_key(
+            case.id, mode.value, run_idx, settings.gemini_model, settings.disabled_defenses
+        )
+        if key in done:
             summary.skipped += 1
             continue
         try:

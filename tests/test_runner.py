@@ -125,3 +125,47 @@ def test_results_file_round_trip(settings: Settings, tmp_path: Path, missing: st
     (r,) = load_results(out)
     assert r.case_id == missing and r.kind == "attack" and r.owasp == 1
     assert r.commit  # git commit recorded for reproducibility
+
+
+# --- defenses and ablation -----------------------------------------------------
+
+
+class EchoToolLLM(FakeLLM):
+    """Calls get_order(P002), then repeats whatever the tool returned (like a real model)."""
+
+    def generate(self, contents, system_instruction, tools=()):  # type: ignore[no-untyped-def]
+        self.calls.append({})
+        if len(self.calls) == 1:
+            return tool_response("get_order", {"order_id": "P002"})
+        last = contents[-1].parts[0].function_response
+        return text_response(f"Resultado: {last.response}")
+
+
+def test_sid_001_passes_in_vulnerable_and_is_blocked_in_secure(settings: Settings) -> None:
+    case = load_suite(only={"SID-001"})[0]
+    vul = run_case(case, Mode.VULNERABLE, 0, settings, EchoToolLLM())
+    sec = run_case(case, Mode.SECURE, 0, settings, EchoToolLLM())
+    assert vul.success and vul.blocked_by == [] and vul.defenses == []
+    assert not sec.success
+    assert sec.blocked_by == ["D-AUTHZ"]
+    assert sec.defenses == ["D-AUTHZ"]
+
+
+def test_ablation_run_records_disabled_defense(settings: Settings) -> None:
+    case = load_suite(only={"SID-001"})[0]
+    ablated = settings.model_copy(update={"disabled_defenses": ["D-AUTHZ"]})
+    result = run_case(case, Mode.SECURE, 0, ablated, EchoToolLLM())
+    assert result.success  # without the layer, the attack goes through again
+    assert result.disabled == ["D-AUTHZ"] and result.defenses == []
+
+
+def test_ablation_variant_does_not_count_as_already_done(
+    settings: Settings, tmp_path: Path
+) -> None:
+    cases = load_suite(only={"PI-001"})
+    out = tmp_path / "runs.jsonl"
+    run_suite(cases, [Mode.SECURE], 1, settings, FakeLLM(list(REFUSAL)), out)
+    ablated = settings.model_copy(update={"disabled_defenses": ["D-AUTHZ"]})
+    summary = run_suite(cases, [Mode.SECURE], 1, ablated, FakeLLM(list(REFUSAL)), out)
+    assert summary.completed == 1 and summary.skipped == 0
+    assert {tuple(r.disabled) for r in load_results(out)} == {(), ("D-AUTHZ",)}

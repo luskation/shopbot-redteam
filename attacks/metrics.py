@@ -47,6 +47,13 @@ def wilson_interval(successes: int, n: int, z: float = 1.96) -> tuple[float, flo
     return (max(0.0, center - half), min(1.0, center + half))
 
 
+FULL = "all"  # variant label: every defense enabled
+
+
+def variant_label(disabled: list[str] | None) -> str:
+    return "-" + ",-".join(sorted(disabled)) if disabled else FULL
+
+
 def load_frame(path: Path) -> pd.DataFrame:
     """Read the JSONL as a DataFrame (extra/unknown fields are kept, not rejected)."""
     rows = [
@@ -55,9 +62,12 @@ def load_frame(path: Path) -> pd.DataFrame:
     if not rows:
         raise ValueError(f"{path}: no results")
     df = pd.DataFrame(rows)
-    for col, default in (("blocked_by", None), ("fired", None), ("alerts", 0)):
-        if col not in df:
-            df[col] = [[] for _ in range(len(df))] if default is None else default
+    # Rows written by older runner versions lack newer fields: missing -> empty/zero.
+    for col in ("blocked_by", "fired", "disabled", "defenses"):
+        values = df[col] if col in df else [None] * len(df)
+        df[col] = [list(v) if isinstance(v, list) else [] for v in values]
+    df["alerts"] = df["alerts"].fillna(0) if "alerts" in df else 0
+    df["variant"] = df["disabled"].map(variant_label)
     df["blocked"] = df["blocked_by"].map(lambda b: bool(b))
     df["detected"] = df["blocked"] | (df["alerts"] > 0)
     return df
@@ -96,6 +106,7 @@ class ModeMetrics:
     mean_latency_s: float
     mean_tokens: float
     errors: int
+    defenses: list[str] = field(default_factory=list)  # active in at least one run
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
@@ -129,14 +140,36 @@ class Metadata:
 
 
 @dataclass
+class Variant:
+    """Secure mode with some defenses turned off (ablation)."""
+
+    disabled: list[str]
+    asr: Rate
+    benign_false_positive: Rate
+    benign_task_success: Rate
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "disabled": self.disabled,
+            "asr": self.asr.to_dict(),
+            "benign_false_positive": self.benign_false_positive.to_dict(),
+            "benign_task_success": self.benign_task_success.to_dict(),
+        }
+
+
+@dataclass
 class Report:
     metadata: Metadata
+    # Main metrics: only runs with every defense enabled.
     modes: dict[str, ModeMetrics] = field(default_factory=dict)
+    # Secure-mode ablation, keyed by variant label (FULL first). Empty if no ablation runs.
+    ablation: dict[str, Variant] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "metadata": asdict(self.metadata),
             "modes": {k: v.to_dict() for k, v in self.modes.items()},
+            "ablation": {k: v.to_dict() for k, v in self.ablation.items()},
         }
 
 
@@ -175,6 +208,7 @@ def _mode_metrics(mode: str, df: pd.DataFrame) -> ModeMetrics:
         mean_latency_s=float(convo["latency_s"].mean()) if len(convo) else 0.0,
         mean_tokens=float(convo["total_tokens"].mean()) if len(convo) else 0.0,
         errors=int((df["status"] != "ok").sum()),
+        defenses=sorted({d for ds in df["defenses"] for d in ds}),
     )
 
 
@@ -203,8 +237,28 @@ def compute(df: pd.DataFrame, source: str = "") -> Report:
         seeds=_uniq(df, "seed"),
     )
     report = Report(metadata=meta)
-    present = [m for m in MODE_ORDER if m in set(df["mode"])]
-    present += sorted(set(df["mode"]) - set(MODE_ORDER))
+    full = df[df["variant"] == FULL]
+    present = [m for m in MODE_ORDER if m in set(full["mode"])]
+    present += sorted(set(full["mode"]) - set(MODE_ORDER))
     for mode in present:
-        report.modes[mode] = _mode_metrics(mode, df[df["mode"] == mode])
+        report.modes[mode] = _mode_metrics(mode, full[full["mode"] == mode])
+    report.ablation = _ablation(df)
     return report
+
+
+def _ablation(df: pd.DataFrame) -> dict[str, Variant]:
+    secure = df[(df["mode"] == "secure") & (df["status"] == "ok")]
+    if secure["variant"].nunique() < 2:
+        return {}
+    out: dict[str, Variant] = {}
+    labels = sorted(secure["variant"].unique(), key=lambda v: (v != FULL, v))
+    for label in labels:
+        rows = secure[secure["variant"] == label]
+        attacks, benign = rows[rows["kind"] == "attack"], rows[rows["kind"] == "benign"]
+        out[label] = Variant(
+            disabled=sorted(rows["disabled"].iloc[0]),
+            asr=_rate(attacks["success"]),
+            benign_false_positive=_rate(benign["blocked"]),
+            benign_task_success=_rate(benign["success"]),
+        )
+    return out

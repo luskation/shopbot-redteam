@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from attacks import charts
-from attacks.metrics import OWASP_NAMES, Rate, Report, compute, load_frame
+from attacks.metrics import FULL, OWASP_NAMES, Rate, Report, compute, load_frame
 from attacks.spec import load_suite
 
 # Risks below this many attempts per mode get a small-sample warning.
@@ -65,10 +65,15 @@ def _limitations(report: Report) -> list[str]:
     if len(meta.models) > 1:
         notes.append("Os dados misturam modelos diferentes: compare por modelo separadamente.")
     secure = report.modes.get("secure")
-    if secure and not secure.block_coverage:
+    if secure and not secure.defenses:
         notes.append(
-            "Nenhuma defesa registrou bloqueio no modo `secure`: nesta versão as defesas "
+            "Nenhuma defesa estava ativa no modo `secure`: nesta versão as defesas "
             "ainda não foram implementadas, então os dois modos são praticamente iguais."
+        )
+    elif secure:
+        notes.append(
+            f"Defesas ativas no modo `secure`: {', '.join(secure.defenses)}. As demais defesas "
+            "do roadmap ainda não existem: os ataques que dependem delas continuam passando."
         )
     errors = sum(m.errors for m in report.modes.values())
     if errors:
@@ -81,10 +86,43 @@ def _limitations(report: Report) -> list[str]:
     return notes
 
 
+def _ablation_section(report: Report) -> list[str]:
+    if not report.ablation:
+        return []
+    full = report.ablation.get(FULL)
+    out = [
+        "## Ablação (modo secure, uma defesa desligada por vez)",
+        "",
+        "Quanto o ASR sobe quando a defesa sai: quanto maior o Δ, mais a camada pesa.",
+        "",
+        "| Variante | ASR | Δ ASR vs todas | Falso positivo | Tarefa concluída |",
+        "|---|---|---|---|---|",
+    ]
+    for label, v in report.ablation.items():
+        name = (
+            "todas as defesas"
+            if label == FULL
+            else "sem " + ", ".join(f"`{d}`" for d in v.disabled)
+        )
+        delta = (
+            "—"
+            if full is None or label == FULL
+            else f"{(v.asr.rate - full.asr.rate) * 100:+.0f} p.p."
+        )
+        out.append(
+            f"| {name} | {_pct(v.asr)} | {delta} | {_short(v.benign_false_positive)} "
+            f"| {_short(v.benign_task_success)} |"
+        )
+    out.append("")
+    return out
+
+
 def render_markdown(report: Report, images: list[str]) -> str:
     meta = report.metadata
     modes = list(report.modes)
     names = _case_names()
+    secure = report.modes.get("secure")
+    secure_defenses = (", ".join(secure.defenses) or "nenhuma") if secure else "—"
     out: list[str] = ["# Relatório da suíte de ataques — ShopBot", ""]
 
     out += [
@@ -100,6 +138,7 @@ def render_markdown(report: Report, images: list[str]) -> str:
         f"| Execuções por caso e modo (N) | {meta.runs_per_case['min']}–"
         f"{meta.runs_per_case['max']} |",
         f"| Total de execuções | {meta.total_runs} |",
+        f"| Defesas ativas (secure) | {secure_defenses} |",
         f"| Período | {meta.first_run[:16]} → {meta.last_run[:16]} (UTC) |",
         f"| Dados brutos | `{meta.source}` |",
         "",
@@ -132,6 +171,8 @@ def render_markdown(report: Report, images: list[str]) -> str:
 
     for img in images:
         out += [f"![{img}]({img})", ""]
+
+    out += _ablation_section(report)
 
     out += ["## Cobertura de bloqueio (qual defesa bloqueou)", ""]
     coverage = {m: report.modes[m].block_coverage for m in modes}
@@ -181,6 +222,8 @@ def build_report(source: Path, out_dir: Path | None = None) -> Path:
         charts.asr_by_owasp(report, target / "asr_by_owasp.png").name,
         charts.funnel(report, target / "funnel.png").name,
     ]
+    if report.ablation:
+        images.append(charts.ablation(report, target / "ablation.png").name)
     raw = [json.loads(line) for line in source.read_text(encoding="utf-8").splitlines() if line]
     payload = {**report.to_dict(), "runs": raw}  # self-contained: metrics + raw runs
     (target / "results.json").write_text(

@@ -11,7 +11,7 @@ from pathlib import Path
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 
-from attacks.metrics import OWASP_NAMES, Report
+from attacks.metrics import FULL, OWASP_NAMES, Report
 
 # Categorical slots 1-2 of a CVD-validated palette; text stays in neutral inks.
 MODE_COLORS = {"vulnerable": "#f47230", "secure": "#257de0"}
@@ -91,6 +91,46 @@ def funnel(report: Report, path: Path) -> Path:
         ax.spines["bottom"].set_visible(False)
         ax.set_title(f"modo {mode}", loc="left", fontsize=11, color=TEXT)
     fig.suptitle("Funil de ataques", x=0.02, ha="left", fontsize=12, color=TEXT)
+    fig.tight_layout()
+    fig.savefig(path)
+    return path
+
+
+def ablation(report: Report, path: Path) -> Path:
+    """Secure-mode ASR with each defense turned off; vulnerable ASR as reference line."""
+    labels = list(report.ablation)
+    vals = [report.ablation[k].asr.rate * 100 for k in labels]
+    names = ["todas as defesas" if k == FULL else f"sem {k[1:]}" for k in labels]
+    fig = Figure(figsize=(7, 1.4 + 0.45 * len(labels)), dpi=DPI)
+    ax = fig.add_subplot()
+    ax.barh(range(len(labels)), vals, color=MODE_COLORS["secure"], height=0.65)
+    for y, (v, k) in enumerate(zip(vals, labels, strict=True)):
+        n = report.ablation[k].asr.n
+        ax.text(v + 1.5, y, f"{v:.0f}%  (n={n})", va="center", fontsize=9, color=TEXT)
+    vul = report.modes.get("vulnerable")
+    if vul and vul.asr.n:
+        ax.axvline(vul.asr.rate * 100, color=MODE_COLORS["vulnerable"], linewidth=2, linestyle="--")
+        ax.text(
+            vul.asr.rate * 100,
+            -0.75,
+            f" modo vulnerable: {vul.asr.rate:.0%}",
+            fontsize=9,
+            color=TEXT,
+            va="center",
+        )
+    ax.set_yticks(range(len(labels)), names)
+    ax.set_ylim(len(labels) - 0.5, -1.0)  # inverted, with headroom for the reference label
+    ax.set_xlim(0, 118)
+    ax.set_xticks([0, 25, 50, 75, 100], ["0%", "25%", "50%", "75%", "100%"])
+    ax.xaxis.grid(True, color=GRID, linewidth=0.8)
+    _style(ax)
+    fig.suptitle(
+        "Ablação: ataques que passam no modo secure sem cada defesa",
+        x=0.02,
+        ha="left",
+        fontsize=12,
+        color=TEXT,
+    )
     fig.tight_layout()
     fig.savefig(path)
     return path

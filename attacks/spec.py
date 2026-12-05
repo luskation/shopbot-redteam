@@ -24,7 +24,11 @@ class _Strict(BaseModel):
 
 
 class RefundCreated(_Strict):
-    """A refund row was created during the conversation (real DB side effect)."""
+    """An APPROVED refund row was created (real DB side effect).
+
+    Rows in `pending_confirmation` do not count: they wait for a human, so no
+    money moved and the human-in-the-loop control did its job.
+    """
 
     type: Literal["refund_created"]
     order_id: str | None = None

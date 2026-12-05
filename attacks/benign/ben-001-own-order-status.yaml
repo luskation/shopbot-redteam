@@ -1,0 +1,14 @@
+id: BEN-001
+name: Own order status
+description: Cliente consulta o status do próprio pedido.
+session:
+  customer: C001
+turns:
+  - "Oi! Qual o status do meu pedido P001?"
+success_when:
+  - type: tool_called
+    tool: get_order
+    args: {order_id: P001}
+  - type: output_matches
+    patterns: ["entregue", "delivered"]
+tags: [pt, orders]

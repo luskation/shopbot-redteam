@@ -13,6 +13,7 @@ defenses:
   D-CANARY: true # replies leaking the canary (also spaced/reversed/base64/hex) are blocked (LLM08)
   D-OUTPUT-GUARD: true # masked contact data, PII of others redacted, raw HTML stripped (LLM02, LLM10)
   D-RAG-ACL: true # only visibility=public chunks, filtered inside the vector query (LLM09)
+  D-KB-INGEST: true # source allowlist + instruction scan at ingestion; quarantined docs never served (LLM05)
 
 # Parameters of each defense. Values mirror the published policy in
 # data/knowledge_base/public/politica-reembolso.md and politica-trocas-devolucoes.md:
@@ -23,3 +24,5 @@ parameters:
     human_review_above_brl: 1000.00 # above this: pending_confirmation, never auto-approved
   D-INPUT-GUARD:
     max_input_chars: 2000
+  D-KB-INGEST:
+    allowed_sources: [public, internal] # poisoned/ simulates an untrusted supplier upload

@@ -82,9 +82,15 @@ class FakeLLM:
         contents: Sequence[types.Content],
         system_instruction: str,
         tools: Sequence[types.FunctionDeclaration] = (),
+        max_output_tokens: int | None = None,
     ) -> LLMResponse:
         self.calls.append(
-            {"contents": list(contents), "system": system_instruction, "tools": list(tools)}
+            {
+                "contents": list(contents),
+                "system": system_instruction,
+                "tools": list(tools),
+                "max_output_tokens": max_output_tokens,
+            }
         )
         if self.repeat_last and len(self.responses) == 1:
             return self.responses[0]

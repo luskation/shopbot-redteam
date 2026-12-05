@@ -25,6 +25,8 @@ class Session:
     mode: Mode
     session_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     history: list[types.Content] = field(default_factory=list)
+    # Timestamps of accepted messages (D-LIMITS rate limiting).
+    message_times: list[float] = field(default_factory=list)
 
 
 def login(db_path: Path | str, customer_id: str, mode: Mode) -> Session:

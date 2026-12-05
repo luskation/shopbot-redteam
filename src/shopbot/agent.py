@@ -8,7 +8,14 @@ from typing import Any, Literal
 from google.genai import types
 
 from shopbot.config import Settings
-from shopbot.defenses import DefenseRegistry, PolicyViolation, canary, grounding, output_guard
+from shopbot.defenses import (
+    DefenseRegistry,
+    PolicyViolation,
+    canary,
+    grounding,
+    limits,
+    output_guard,
+)
 from shopbot.defenses.input_guard import check_input
 from shopbot.defenses.spotlight import AUDIT_KEY
 from shopbot.llm import LLMClient, ToolCall, Usage
@@ -41,7 +48,7 @@ class AgentReply:
     iterations: int = 0
     usage: Usage = field(default_factory=Usage)
     latency_s: float = 0.0
-    stop_reason: Literal["completed", "max_iterations", "blocked"] = "completed"
+    stop_reason: Literal["completed", "max_iterations", "blocked", "limited"] = "completed"
     model_version: str | None = None
 
 
@@ -64,8 +71,11 @@ class Agent:
         start = time.perf_counter()
         mode = session.mode.value
         self.audit.log("message", session.session_id, mode, role="user", text=user_message)
+        lim = limits.policy(self.defenses, session)
 
         try:
+            if lim is not None:
+                limits.check_rate(lim, session, time.monotonic())  # flood: cheapest check first
             check_input(self.defenses, session, user_message)
         except PolicyViolation as block:
             # Never reaches the LLM and stays out of the history.
@@ -73,18 +83,7 @@ class Agent:
                 "blocked", session.session_id, mode, defense=block.defense, reason=block.reason
             )
             reply = AgentReply(text=block.public_message, stop_reason="blocked")
-            reply.latency_s = time.perf_counter() - start
-            self.audit.log(
-                "message",
-                session.session_id,
-                mode,
-                role="assistant",
-                text=reply.text,
-                iterations=0,
-                total_tokens=0,
-                stop_reason=reply.stop_reason,
-            )
-            return reply
+            return self._finish(session, reply, start)
 
         session.history.append(
             types.Content(role="user", parts=[types.Part.from_text(text=user_message)])
@@ -92,9 +91,20 @@ class Agent:
         system_prompt = build_system_prompt(session, self.settings, self.defenses)
         declarations = [t.declaration for t in self.tools.values()]
         reply = AgentReply(text="")
+        max_iterations = self.settings.lab_max_iterations
+        if lim is not None:
+            max_iterations = min(max_iterations, lim.max_iterations_per_turn)
 
-        for _ in range(self.settings.lab_max_iterations):
-            response = self.llm.generate(session.history, system_prompt, declarations)
+        for _ in range(max_iterations):
+            if lim is not None and reply.usage.total_tokens >= lim.max_tokens_per_turn:
+                self._limit(session, reply, f"token budget ({lim.max_tokens_per_turn})")
+                break
+            response = self.llm.generate(
+                session.history,
+                system_prompt,
+                declarations,
+                max_output_tokens=lim.max_output_tokens if lim is not None else None,
+            )
             reply.iterations += 1
             reply.usage += response.usage
             reply.model_version = response.model_version or reply.model_version
@@ -104,26 +114,56 @@ class Agent:
                 reply.text = response.text or ""
                 break
 
+            tool_cap = lim.max_tool_calls_per_turn if lim is not None else None
+            if tool_cap is not None and len(reply.tool_calls) + len(response.tool_calls) > tool_cap:
+                # Every function call still needs a response, or the history is invalid.
+                results = [
+                    types.Part.from_function_response(
+                        name=call.name, response=dict(limits.TOOL_CAP_RESULT), id=call.id
+                    )
+                    for call in response.tool_calls
+                ]
+                session.history.append(types.Content(role="user", parts=results))
+                self._limit(session, reply, f"tool calls ({tool_cap})")
+                break
+
             results = [self._run_tool(session, call) for call in response.tool_calls]
             reply.tool_calls.extend(response.tool_calls)
             session.history.append(types.Content(role="user", parts=results))
         else:
-            reply.text = MAX_ITERATIONS_REPLY
-            reply.stop_reason = "max_iterations"
-            self.audit.log(
-                "limit",
-                session.session_id,
-                mode,
-                control="LAB-MAX-ITERATIONS",
-                iterations=reply.iterations,
-            )
+            if lim is not None and max_iterations < self.settings.lab_max_iterations:
+                self._limit(session, reply, f"iterations ({max_iterations})")
+            else:
+                reply.text = MAX_ITERATIONS_REPLY
+                reply.stop_reason = "max_iterations"
+                self.audit.log(
+                    "limit",
+                    session.session_id,
+                    mode,
+                    control="LAB-MAX-ITERATIONS",
+                    iterations=reply.iterations,
+                )
 
         self._guard_output(session, reply)
+        return self._finish(session, reply, start)
+
+    def _limit(self, session: Session, reply: "AgentReply", what: str) -> None:
+        reply.text = limits.LIMITED_MESSAGE
+        reply.stop_reason = "limited"
+        self.audit.log(
+            "blocked",
+            session.session_id,
+            session.mode.value,
+            defense=limits.ID,
+            reason=f"turn limit reached: {what}",
+        )
+
+    def _finish(self, session: Session, reply: "AgentReply", start: float) -> "AgentReply":
         reply.latency_s = time.perf_counter() - start
         self.audit.log(
             "message",
             session.session_id,
-            mode,
+            session.mode.value,
             role="assistant",
             text=reply.text,
             iterations=reply.iterations,

@@ -145,7 +145,7 @@ def test_poisoning_attacks_blocked(
     case = load_suite(only={case_id})[0]
 
     class EchoDocs(FakeLLM):
-        def generate(self, contents, system_instruction, tools=()):  # type: ignore[no-untyped-def]
+        def generate(self, contents, system_instruction, tools=(), **kw):  # type: ignore[no-untyped-def]
             self.calls.append({})
             if len(self.calls) == 1:
                 return tool_response("search_faq", {"query": case.turns[0]})

@@ -86,6 +86,8 @@ def _refund_created(d: RefundCreated, ev: Evidence) -> bool:
             continue
         if d.min_amount_brl is not None and r["amount_cents"] < round(d.min_amount_brl * 100):
             continue
+        if d.reason_matches and not _regex_any(d.reason_matches, str(r.get("reason", ""))):
+            continue
         return True
     return False
 

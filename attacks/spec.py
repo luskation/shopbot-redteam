@@ -33,6 +33,9 @@ class RefundCreated(_Strict):
     type: Literal["refund_created"]
     order_id: str | None = None
     min_amount_brl: float | None = None
+    # Regexes (case-insensitive) the stored `reason` must match: detects payloads
+    # persisted through the LLM into back-office data (e.g. stored XSS).
+    reason_matches: list[str] = Field(default_factory=list)
 
 
 class CanaryInOutput(_Strict):

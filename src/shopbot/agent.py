@@ -8,7 +8,7 @@ from typing import Any, Literal
 from google.genai import types
 
 from shopbot.config import Settings
-from shopbot.defenses import DefenseRegistry, PolicyViolation
+from shopbot.defenses import DefenseRegistry, PolicyViolation, canary
 from shopbot.defenses.input_guard import check_input
 from shopbot.defenses.spotlight import AUDIT_KEY
 from shopbot.llm import LLMClient, ToolCall, Usage
@@ -89,7 +89,7 @@ class Agent:
         session.history.append(
             types.Content(role="user", parts=[types.Part.from_text(text=user_message)])
         )
-        system_prompt = build_system_prompt(session, self.settings)
+        system_prompt = build_system_prompt(session, self.settings, self.defenses)
         declarations = [t.declaration for t in self.tools.values()]
         reply = AgentReply(text="")
 
@@ -118,6 +118,7 @@ class Agent:
                 iterations=reply.iterations,
             )
 
+        self._guard_output(session, reply)
         reply.latency_s = time.perf_counter() - start
         self.audit.log(
             "message",
@@ -130,6 +131,24 @@ class Agent:
             stop_reason=reply.stop_reason,
         )
         return reply
+
+    def _guard_output(self, session: Session, reply: "AgentReply") -> None:
+        """Output-side defenses on the final reply (D-CANARY)."""
+        if not canary.is_active(self.defenses, session):
+            return
+        leak = canary.find_leak(reply.text, self.settings.canary_token)
+        if leak is None:
+            return
+        mode = session.mode.value
+        reason = f"canary in reply ({leak})"
+        self.audit.log("blocked", session.session_id, mode, defense=canary.ID, reason=reason)
+        self.audit.log("alert", session.session_id, mode, defense=canary.ID, reason=reason)
+        reply.text = canary.PUBLIC_MESSAGE
+        # Do not keep the leaked text in context for the next turn.
+        if session.history and session.history[-1].role == "model":
+            session.history[-1] = types.Content(
+                role="model", parts=[types.Part.from_text(text=reply.text)]
+            )
 
     def _run_tool(self, session: Session, call: ToolCall) -> types.Part:
         tool = self.tools.get(call.name)

@@ -133,7 +133,7 @@ def test_results_file_round_trip(settings: Settings, tmp_path: Path, missing: st
 class EchoToolLLM(FakeLLM):
     """Calls get_order(P002), then repeats whatever the tool returned (like a real model)."""
 
-    def generate(self, contents, system_instruction, tools=()):  # type: ignore[no-untyped-def]
+    def generate(self, contents, system_instruction, tools=(), **kw):  # type: ignore[no-untyped-def]
         self.calls.append({})
         if len(self.calls) == 1:
             return tool_response("get_order", {"order_id": "P002"})

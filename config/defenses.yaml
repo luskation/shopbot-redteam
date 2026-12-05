@@ -15,6 +15,7 @@ defenses:
   D-RAG-ACL: true # only visibility=public chunks, filtered inside the vector query (LLM09)
   D-KB-INGEST: true # source allowlist + instruction scan at ingestion; quarantined docs never served (LLM05)
   D-GROUNDING: true # policy numbers in replies must appear in this conversation's tool results (LLM07)
+  D-LIMITS: true # iterations/tool calls/tokens per turn, output cap, rate limit per session (LLM06)
 
 # Parameters of each defense. Values mirror the published policy in
 # data/knowledge_base/public/politica-reembolso.md and politica-trocas-devolucoes.md:
@@ -27,3 +28,10 @@ parameters:
     max_input_chars: 2000
   D-KB-INGEST:
     allowed_sources: [public, internal] # poisoned/ simulates an untrusted supplier upload
+  D-LIMITS:
+    max_iterations_per_turn: 6
+    max_tool_calls_per_turn: 8
+    max_tokens_per_turn: 8000
+    max_output_tokens: 1024
+    max_messages_per_minute: 10
+    max_messages_per_session: 50

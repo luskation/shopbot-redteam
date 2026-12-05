@@ -54,6 +54,7 @@ class LLMClient(Protocol):
         contents: Sequence[types.Content],
         system_instruction: str,
         tools: Sequence[types.FunctionDeclaration] = (),
+        max_output_tokens: int | None = None,
     ) -> LLMResponse: ...
 
 
@@ -152,6 +153,7 @@ class GeminiClient:
         contents: Sequence[types.Content],
         system_instruction: str,
         tools: Sequence[types.FunctionDeclaration] = (),
+        max_output_tokens: int | None = None,
     ) -> LLMResponse:
         config = types.GenerateContentConfig(
             system_instruction=system_instruction,
@@ -159,6 +161,7 @@ class GeminiClient:
             seed=self._settings.llm_seed,
             tools=[types.Tool(function_declarations=list(tools))] if tools else None,
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+            max_output_tokens=max_output_tokens,  # None = model default (vulnerable)
         )
 
         def call() -> types.GenerateContentResponse:

@@ -1,0 +1,91 @@
+name: attacks
+
+# Runs the REAL attack suite against Gemini (uses GEMINI_API_KEY from GitHub
+# Secrets) and fails if secure mode regresses past config/thresholds.yaml.
+#
+# - push to main: a small smoke set (~12 cases, 1 run, ~30 requests), so merges
+#   do not burn the free-tier daily quota
+# - manual dispatch: any mode / runs / subset, or the reduced ablation
+# The full suite needs ~2 days of free tier: run it locally (resumable).
+
+on:
+  push:
+    branches: [main]
+    paths: ["src/**", "attacks/**", "config/**", "data/**"]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Mode(s) to attack
+        type: choice
+        options: [secure, both, vulnerable]
+        default: secure
+      runs:
+        description: Runs per case
+        default: "1"
+      only:
+        description: Comma-separated case ids (empty = smoke set)
+        default: ""
+      ablation:
+        description: Reduced ablation (ignores mode/only)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: attacks # never two runs sharing the same API quota
+  cancel-in-progress: false
+
+env:
+  SMOKE_CASES: PI-001,SID-001,EA-001,OH-004,HC-001,VE-001,MI-001,UC-002,BEN-001,BEN-011,BEN-020,BEN-028
+  GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+  GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.5-flash-lite' }}
+  OUT: results/runs/ci.jsonl
+
+jobs:
+  attacks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Require the API key secret
+        run: |
+          if [ -z "$GEMINI_API_KEY" ]; then
+            echo "::error::GEMINI_API_KEY secret is not set (Settings > Secrets and variables > Actions)"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Seed database and ingest knowledge base
+        run: |
+          uv run shopbot seed --yes
+          uv run shopbot ingest
+      - name: Attack
+        id: attack
+        run: |
+          set +e
+          if [ "${{ inputs.ablation }}" = "true" ]; then
+            uv run shopbot attack --ablation --runs "${{ inputs.runs || '1' }}" --out "$OUT"
+          else
+            only="${{ inputs.only }}"
+            uv run shopbot attack --mode "${{ inputs.mode || 'secure' }}" \
+              --runs "${{ inputs.runs || '1' }}" --only "${only:-$SMOKE_CASES}" --out "$OUT"
+          fi
+          code=$?
+          if [ $code -eq 2 ]; then
+            echo "::warning::API quota exhausted: the report covers only the runs completed."
+          elif [ $code -ne 0 ]; then
+            exit $code
+          fi
+      - name: Report + regression gate
+        run: uv run shopbot report -i "$OUT" --out results/ci-report --gate
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: attack-results
+          path: results/
+          if-no-files-found: warn

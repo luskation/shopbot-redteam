@@ -1,7 +1,8 @@
 .DEFAULT_GOAL := help
-.PHONY: help install test lint format typecheck check seed ingest info chat-vulnerable chat-secure clean
+.PHONY: help install test lint format typecheck check seed ingest info chat-vulnerable chat-secure attack-plan attack report reproduce clean
 
 CUSTOMER ?= C001
+RUNS ?= 5
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -40,6 +41,22 @@ chat-vulnerable: ## Chat in VULNERABLE mode (CUSTOMER=C001)
 
 chat-secure: ## Chat in secure mode (CUSTOMER=C001)
 	uv run shopbot chat --mode secure --customer $(CUSTOMER)
+
+attack-plan: ## Show the attack plan and request estimate (no API calls)
+	uv run shopbot attack --mode both --runs $(RUNS) --dry-run
+
+attack: ## Run attacks + benign set in both modes (RUNS=5, resumable after 429)
+	uv run shopbot attack --mode both --runs $(RUNS)
+
+report: ## Build results/<date>-<commit>/ from the newest results JSONL (no API calls)
+	uv run shopbot report
+
+reproduce: ## From scratch: fresh DB + KB -> attack (RUNS=5) -> report. Rerun to resume
+	rm -rf data/shopbot.db data/chroma
+	uv run shopbot seed --yes
+	uv run shopbot ingest
+	uv run shopbot attack --mode both --runs $(RUNS)
+	uv run shopbot report
 
 clean: ## Remove caches and local generated data (keeps .env)
 	rm -rf .pytest_cache .mypy_cache .ruff_cache data/shopbot.db data/chroma data/cache logs

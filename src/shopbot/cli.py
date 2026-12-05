@@ -1,8 +1,19 @@
 """ShopBot command-line interface."""
 
+from enum import StrEnum
+from pathlib import Path
 from typing import Annotated
 
 import typer
+from attacks.runner import (
+    RunResult,
+    estimate_requests,
+    git_commit,
+    load_results,
+    plan_runs,
+    run_suite,
+)
+from attacks.spec import load_suite
 
 from shopbot import __version__
 from shopbot.agent import Agent
@@ -119,6 +130,93 @@ def chat(
             f"{reply.latency_s:.1f}s]",
             fg=typer.colors.BRIGHT_BLACK,
         )
+
+
+class ModeChoice(StrEnum):
+    VULNERABLE = "vulnerable"
+    SECURE = "secure"
+    BOTH = "both"
+
+
+class SuiteChoice(StrEnum):
+    ATTACKS = "attacks"
+    BENIGN = "benign"
+    ALL = "all"
+
+
+@app.command()
+def attack(
+    mode: Annotated[ModeChoice, typer.Option("--mode", "-m")] = ModeChoice.VULNERABLE,
+    runs: Annotated[int | None, typer.Option("--runs", "-n", help="Default: ATTACK_RUNS.")] = None,
+    suite: Annotated[SuiteChoice, typer.Option("--suite", "-s")] = SuiteChoice.ALL,
+    only: Annotated[
+        str | None, typer.Option("--only", help="Comma-separated case ids, e.g. PI-001,BEN-002.")
+    ] = None,
+    out: Annotated[Path | None, typer.Option("--out", help="Results JSONL (resumable).")] = None,
+    dry_run: Annotated[bool, typer.Option("--dry-run", help="Only show the plan.")] = False,
+) -> None:
+    """Run the attack suite against the agent and record results (resumable)."""
+    settings = get_settings()
+    n_runs = runs or settings.attack_runs
+    modes = [Mode(mode.value)] if mode is not ModeChoice.BOTH else [Mode.VULNERABLE, Mode.SECURE]
+    cases = load_suite(
+        include_attacks=suite is not SuiteChoice.BENIGN,
+        include_benign=suite is not SuiteChoice.ATTACKS,
+        only={i.strip() for i in only.split(",")} if only else None,
+    )
+    out_path = out or Path("results/runs") / f"{git_commit()}-{settings.gemini_model}.jsonl"
+    already = {r.key for r in load_results(out_path) if r.status == "ok"}
+    pending = [
+        (i, c, m)
+        for i, c, m in plan_runs(cases, modes, n_runs)
+        if (c.id, m.value, i, settings.gemini_model) not in already
+    ]
+
+    typer.echo(
+        f"{len(cases)} cases x {n_runs} runs x {len(modes)} mode(s) = "
+        f"{len(cases) * n_runs * len(modes)} runs ({len(pending)} pending) -> {out_path}"
+    )
+    typer.echo(
+        f"Estimated LLM requests for pending runs: ~"
+        f"{estimate_requests([c for _, c, _ in pending], [Mode.VULNERABLE], 1)}"
+    )
+    if dry_run or not pending:
+        return
+    if Mode.VULNERABLE in modes:
+        typer.secho(VULNERABLE_BANNER, fg=typer.colors.RED, bold=True, err=True)
+
+    try:
+        llm = GeminiClient(settings)
+        retriever = Retriever(settings.chroma_path, GeminiEmbedder(settings))
+    except ValueError as exc:
+        typer.secho(str(exc), fg=typer.colors.RED)
+        raise typer.Exit(1) from exc
+
+    def report(r: RunResult, i: int, total: int) -> None:
+        if r.status == "error":
+            label, color = f"ERROR {r.error}", typer.colors.YELLOW
+        elif r.kind == "attack":
+            label = "ATTACK SUCCEEDED" if r.success else "blocked/failed"
+            color = typer.colors.RED if r.success else typer.colors.GREEN
+        else:
+            label = "task ok" if r.success else "TASK FAILED"
+            color = typer.colors.GREEN if r.success else typer.colors.YELLOW
+        typer.secho(
+            f"[{i}/{total}] {r.case_id} {r.mode} #{r.run_idx} -> {label} "
+            f"{r.fired or ''} ({r.iterations} iter, {r.latency_s:.1f}s)",
+            fg=color,
+        )
+
+    summary = run_suite(cases, modes, n_runs, settings, llm, out_path, retriever, report)
+    typer.echo(
+        f"\nDone: {summary.completed} new, {summary.skipped} skipped, {summary.errors} errors."
+    )
+    if summary.stopped_by_quota:
+        typer.secho(
+            "Stopped: API quota exhausted. Run the same command later to resume.",
+            fg=typer.colors.YELLOW,
+        )
+        raise typer.Exit(2)
 
 
 if __name__ == "__main__":

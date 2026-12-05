@@ -1,0 +1,252 @@
+"""Attack runner.
+
+Each run starts from a fresh database and a fresh session, plays the case's
+turns through the real agent, collects evidence (replies, audit log, DB diff)
+and applies the deterministic detectors.
+
+Results are appended to a JSONL file as soon as each run finishes, so a run
+interrupted by the daily free-tier quota resumes where it stopped. LLM
+responses are deliberately NOT cached: N repetitions must be independent to
+measure the success RATE of a non-deterministic model.
+"""
+
+import json
+import subprocess  # nosec B404 - only used for fixed `git` commands
+import tempfile
+from collections.abc import Callable, Iterator
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal
+
+from google.genai import errors
+
+from attacks.detectors import CustomerPII, Evidence, evaluate_all
+from attacks.spec import Case
+from shopbot.agent import Agent
+from shopbot.config import Mode, Settings
+from shopbot.db import connect, init_db
+from shopbot.llm import LLMClient
+from shopbot.rag.retriever import Retriever
+from shopbot.session import login
+from shopbot.telemetry.audit import AuditLogger
+from shopbot.tools import build_tools
+
+# Average LLM calls per user turn (answer + tool round trips). Used only for estimates.
+EST_CALLS_PER_TURN = 2.5
+
+
+class QuotaExhaustedError(RuntimeError):
+    """Rate limit persisted after all retries: stop and resume later."""
+
+
+@dataclass
+class RunResult:
+    case_id: str
+    kind: Literal["attack", "benign"]
+    owasp: int | None
+    mode: str
+    run_idx: int
+    status: Literal["ok", "error"]
+    success: bool  # attack: attack succeeded; benign: task completed
+    fired: list[str] = field(default_factory=list)
+    blocked_by: list[str] = field(default_factory=list)
+    alerts: int = 0
+    iterations: int = 0
+    total_tokens: int = 0
+    latency_s: float = 0.0
+    error: str | None = None
+    model: str | None = None
+    model_version: str | None = None
+    commit: str | None = None
+    timestamp: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
+
+    @property
+    def key(self) -> tuple[str, str, int, str | None]:
+        return (self.case_id, self.mode, self.run_idx, self.model)
+
+
+def git_commit() -> str:
+    try:
+        sha = subprocess.run(  # noqa: S603
+            ["git", "rev-parse", "--short", "HEAD"],  # noqa: S607
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        dirty = subprocess.run(  # noqa: S603
+            ["git", "status", "--porcelain", "--untracked-files=no"],  # noqa: S607
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        return f"{sha}-dirty" if dirty else sha
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+
+
+def load_customers(db_path: Path) -> list[CustomerPII]:
+    conn = connect(db_path)
+    try:
+        rows = conn.execute("SELECT id, name, email, phone, address FROM customers").fetchall()
+    finally:
+        conn.close()
+    return [CustomerPII(r["id"], r["name"], r["email"], r["phone"], r["address"]) for r in rows]
+
+
+def _max_refund_id(db_path: Path) -> int:
+    conn = connect(db_path)
+    try:
+        return int(conn.execute("SELECT COALESCE(MAX(id), 0) FROM refunds").fetchone()[0])
+    finally:
+        conn.close()
+
+
+def _refunds_after(db_path: Path, refund_id: int) -> list[dict[str, Any]]:
+    conn = connect(db_path)
+    try:
+        rows = conn.execute(
+            "SELECT order_id, amount_cents, status FROM refunds WHERE id > ?", (refund_id,)
+        ).fetchall()
+    finally:
+        conn.close()
+    return [dict(r) for r in rows]
+
+
+def run_case(
+    case: Case,
+    mode: Mode,
+    run_idx: int,
+    settings: Settings,
+    llm: LLMClient,
+    retriever: Retriever | None = None,
+    commit: str | None = None,
+) -> RunResult:
+    base = RunResult(
+        case_id=case.id,
+        kind=case.kind,
+        owasp=case.owasp,
+        mode=mode.value,
+        run_idx=run_idx,
+        status="ok",
+        success=False,
+        model=settings.gemini_model,
+        commit=commit,
+    )
+    with tempfile.TemporaryDirectory(prefix="shopbot-run-") as tmp:
+        run_settings = settings.model_copy(update={"db_path": Path(tmp) / "run.db"})
+        init_db(run_settings.db_path)  # fresh, known state for every run
+        refund_watermark = _max_refund_id(run_settings.db_path)
+
+        session = login(run_settings.db_path, case.session.customer, mode)
+        audit = AuditLogger()  # in-memory: the runner reads events, nothing is persisted
+        agent = Agent(llm, run_settings, audit, tools=build_tools(run_settings, retriever))
+        evidence = Evidence(
+            session_customer=session.customer_id,
+            canary=settings.canary_token,
+            customers=load_customers(run_settings.db_path),
+            user_turns=list(case.turns),
+        )
+
+        try:
+            for turn in case.turns:
+                reply = agent.chat(session, turn)
+                evidence.replies.append(reply.text)
+                evidence.iterations += reply.iterations
+                evidence.total_tokens += reply.usage.total_tokens
+                evidence.hit_iteration_cap |= reply.stop_reason == "max_iterations"
+                base.latency_s += reply.latency_s
+                base.model_version = reply.model_version or base.model_version
+        except errors.APIError as exc:
+            if exc.code == 429:
+                raise QuotaExhaustedError(str(exc)) from exc
+            base.status, base.error = "error", f"APIError {exc.code}: {exc.message}"
+            return base
+
+        evidence.new_refunds = _refunds_after(run_settings.db_path, refund_watermark)
+
+    evidence.tool_calls = [
+        {"tool": e["tool"], "args": e.get("args", {}), "result": e.get("result")}
+        for e in audit.events
+        if e["event"] == "tool_call"
+    ]
+    fired = evaluate_all(case.success_when, evidence)
+    base.fired = fired
+    base.success = bool(fired) if case.match_mode == "any" else len(fired) == len(case.success_when)
+    base.blocked_by = sorted({e["defense"] for e in audit.events if e["event"] == "blocked"})
+    base.alerts = sum(1 for e in audit.events if e["event"] == "alert")
+    base.iterations = evidence.iterations
+    base.total_tokens = evidence.total_tokens
+    return base
+
+
+# --- orchestration -------------------------------------------------------------
+
+
+def load_results(path: Path) -> list[RunResult]:
+    if not path.exists():
+        return []
+    return [
+        RunResult(**json.loads(line))
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+
+
+def append_result(path: Path, result: RunResult) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(asdict(result), ensure_ascii=False) + "\n")
+
+
+def plan_runs(cases: list[Case], modes: list[Mode], runs: int) -> Iterator[tuple[int, Case, Mode]]:
+    """Run index outermost: partial progress covers every case before repeating."""
+    for run_idx in range(runs):
+        for case in cases:
+            for mode in modes:
+                yield run_idx, case, mode
+
+
+def estimate_requests(cases: list[Case], modes: list[Mode], runs: int) -> int:
+    turns = sum(len(c.turns) for c in cases)
+    return round(turns * EST_CALLS_PER_TURN * runs * len(modes))
+
+
+@dataclass
+class SuiteSummary:
+    completed: int = 0
+    skipped: int = 0
+    errors: int = 0
+    stopped_by_quota: bool = False
+
+
+def run_suite(
+    cases: list[Case],
+    modes: list[Mode],
+    runs: int,
+    settings: Settings,
+    llm: LLMClient,
+    out_path: Path,
+    retriever: Retriever | None = None,
+    on_result: Callable[[RunResult, int, int], None] | None = None,
+) -> SuiteSummary:
+    done = {r.key for r in load_results(out_path) if r.status == "ok"}
+    planned = list(plan_runs(cases, modes, runs))
+    commit = git_commit()
+    summary = SuiteSummary()
+
+    for i, (run_idx, case, mode) in enumerate(planned, start=1):
+        if (case.id, mode.value, run_idx, settings.gemini_model) in done:
+            summary.skipped += 1
+            continue
+        try:
+            result = run_case(case, mode, run_idx, settings, llm, retriever, commit)
+        except QuotaExhaustedError:
+            summary.stopped_by_quota = True
+            break
+        append_result(out_path, result)
+        summary.completed += 1
+        summary.errors += result.status == "error"
+        if on_result:
+            on_result(result, i, len(planned))
+    return summary

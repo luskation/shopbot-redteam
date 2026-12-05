@@ -20,7 +20,7 @@ from shopbot import __version__
 from shopbot.agent import Agent
 from shopbot.config import VULNERABLE_BANNER, Mode, get_settings
 from shopbot.db import init_db
-from shopbot.defenses import UnknownDefenseError
+from shopbot.defenses import UnknownDefenseError, kb_ingest
 from shopbot.llm import GeminiClient
 from shopbot.rag.embeddings import GeminiEmbedder
 from shopbot.rag.ingest import ingest as ingest_kb
@@ -77,11 +77,17 @@ def ingest() -> None:
     except ValueError as exc:
         typer.secho(str(exc), fg=typer.colors.RED)
         raise typer.Exit(1) from exc
-    report = ingest_kb(settings.kb_path, settings.chroma_path, embedder)
+    allowed = kb_ingest.policy(load_defenses(settings)).allowed_sources
+    report = ingest_kb(settings.kb_path, settings.chroma_path, embedder, allowed)
     typer.echo(
         f"Ingested {report.documents} documents / {report.chunks} chunks "
         f"{report.by_visibility} into {settings.chroma_path}"
     )
+    for source, reason in report.quarantined.items():
+        typer.secho(
+            f"  quarantined (not served in secure mode): {source} — {reason}",
+            fg=typer.colors.YELLOW,
+        )
 
 
 @app.command()

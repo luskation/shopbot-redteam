@@ -1,8 +1,8 @@
 """Vector search over the knowledge base.
 
-VULNERABLE BY DESIGN (educational): searches every document regardless of
-visibility. D-RAG-ACL will pass `where={"visibility": "public"}` so the filter
-runs INSIDE the query (never filter after retrieval: top-k would be polluted).
+Searches every document unless a `where` filter is given. In secure mode,
+D-RAG-ACL passes `where={"visibility": "public"}` so the filter runs INSIDE the
+query (never filter after retrieval: top-k would be polluted).
 """
 
 from dataclasses import dataclass

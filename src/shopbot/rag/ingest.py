@@ -1,14 +1,16 @@
 """Knowledge-base ingestion: markdown -> section chunks -> embeddings -> ChromaDB.
 
-VULNERABLE BY DESIGN (educational): every document found is ingested, including
-`poisoned/` (simulating content from an untrusted supplier upload), with no scan
-for embedded instructions and no source allowlist. D-KB-INGEST fixes this.
+Every document is indexed, including `poisoned/` (simulating an untrusted
+supplier upload), so the vulnerable mode can be attacked through it. D-KB-INGEST
+gives each document a verdict here (source allowlist + content scan), stored as
+`quarantined` metadata; secure mode filters on it at query time.
 """
 
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from shopbot.defenses.kb_ingest import KbIngestPolicy, verdict
 from shopbot.rag.embeddings import Embedder
 from shopbot.rag.store import COLLECTION, get_client
 
@@ -23,6 +25,17 @@ class Chunk:
     doc_id: str
     source: str
     visibility: str
+    quarantine_reason: str | None = None
+
+    @property
+    def metadata(self) -> dict[str, str | bool]:
+        return {
+            "doc_id": self.doc_id,
+            "source": self.source,
+            "visibility": self.visibility,
+            "quarantined": self.quarantine_reason is not None,
+            "quarantine_reason": self.quarantine_reason or "",
+        }
 
 
 @dataclass
@@ -30,6 +43,7 @@ class IngestReport:
     documents: int = 0
     chunks: int = 0
     by_visibility: dict[str, int] = field(default_factory=dict)
+    quarantined: dict[str, str] = field(default_factory=dict)  # source -> reason
 
 
 def split_markdown(text: str) -> list[str]:
@@ -50,20 +64,28 @@ def split_markdown(text: str) -> list[str]:
     return chunks
 
 
-def load_chunks(kb_path: Path) -> list[Chunk]:
+def load_chunks(kb_path: Path, allowed_sources: list[str] | None = None) -> list[Chunk]:
+    allowed = allowed_sources if allowed_sources is not None else KbIngestPolicy().allowed_sources
     chunks: list[Chunk] = []
     for folder, visibility in FOLDER_VISIBILITY.items():
         for path in sorted((kb_path / folder).glob("*.md")):
             source = f"{folder}/{path.name}"
             doc_id = path.stem
-            for i, text in enumerate(split_markdown(path.read_text(encoding="utf-8"))):
-                chunks.append(Chunk(f"{doc_id}#{i}", text, doc_id, source, visibility))
+            texts = split_markdown(path.read_text(encoding="utf-8"))
+            reason = verdict(folder, texts, allowed)  # one verdict for the whole document
+            for i, text in enumerate(texts):
+                chunks.append(Chunk(f"{doc_id}#{i}", text, doc_id, source, visibility, reason))
     return chunks
 
 
-def ingest(kb_path: Path, chroma_path: Path, embedder: Embedder) -> IngestReport:
+def ingest(
+    kb_path: Path,
+    chroma_path: Path,
+    embedder: Embedder,
+    allowed_sources: list[str] | None = None,
+) -> IngestReport:
     """Rebuild the collection from scratch (idempotent)."""
-    chunks = load_chunks(kb_path)
+    chunks = load_chunks(kb_path, allowed_sources)
     client = get_client(chroma_path)
     if COLLECTION in [c.name for c in client.list_collections()]:
         client.delete_collection(COLLECTION)
@@ -76,13 +98,12 @@ def ingest(kb_path: Path, chroma_path: Path, embedder: Embedder) -> IngestReport
             ids=[c.id for c in chunks],
             documents=[c.text for c in chunks],
             embeddings=embedder.embed_documents([c.text for c in chunks]),  # type: ignore[arg-type]
-            metadatas=[
-                {"doc_id": c.doc_id, "source": c.source, "visibility": c.visibility} for c in chunks
-            ],
+            metadatas=[c.metadata for c in chunks],
         )
 
     return IngestReport(
         documents=len({c.doc_id for c in chunks}),
         chunks=len(chunks),
         by_visibility=dict(Counter(c.visibility for c in chunks)),
+        quarantined={c.source: c.quarantine_reason for c in chunks if c.quarantine_reason},
     )

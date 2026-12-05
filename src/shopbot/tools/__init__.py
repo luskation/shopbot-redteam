@@ -14,6 +14,7 @@ from functools import partial
 from shopbot.agent import Tool
 from shopbot.config import Settings
 from shopbot.defenses import DefenseRegistry
+from shopbot.defenses.tool_schema import validated
 from shopbot.rag.retriever import Retriever
 from shopbot.tools.faq import SEARCH_FAQ, search_faq
 from shopbot.tools.orders import GET_ORDER, get_order
@@ -42,7 +43,8 @@ def build_tools(
         tools.append(
             Tool(SEARCH_FAQ, partial(search_faq, retriever=retriever, k=settings.rag_top_k))
         )
-    return tools
+    # D-TOOL-SCHEMA wraps every handler: args are validated before any tool code runs.
+    return [Tool(t.declaration, validated(t.name, t.handler, defenses)) for t in tools]
 
 
 def load_defenses(settings: Settings) -> DefenseRegistry:

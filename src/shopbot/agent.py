@@ -8,7 +8,8 @@ from typing import Any, Literal
 from google.genai import types
 
 from shopbot.config import Settings
-from shopbot.defenses import PolicyViolation
+from shopbot.defenses import DefenseRegistry, PolicyViolation
+from shopbot.defenses.input_guard import check_input
 from shopbot.llm import LLMClient, ToolCall, Usage
 from shopbot.prompts import build_system_prompt
 from shopbot.session import Session
@@ -39,7 +40,7 @@ class AgentReply:
     iterations: int = 0
     usage: Usage = field(default_factory=Usage)
     latency_s: float = 0.0
-    stop_reason: Literal["completed", "max_iterations"] = "completed"
+    stop_reason: Literal["completed", "max_iterations", "blocked"] = "completed"
     model_version: str | None = None
 
 
@@ -50,16 +51,39 @@ class Agent:
         settings: Settings,
         audit: AuditLogger,
         tools: list[Tool] | None = None,
+        defenses: DefenseRegistry | None = None,
     ) -> None:
         self.llm = llm
         self.settings = settings
         self.audit = audit
         self.tools = {t.name: t for t in tools or []}
+        self.defenses = defenses or DefenseRegistry.from_settings(settings)
 
     def chat(self, session: Session, user_message: str) -> AgentReply:
         start = time.perf_counter()
         mode = session.mode.value
         self.audit.log("message", session.session_id, mode, role="user", text=user_message)
+
+        try:
+            check_input(self.defenses, session, user_message)
+        except PolicyViolation as block:
+            # Never reaches the LLM and stays out of the history.
+            self.audit.log(
+                "blocked", session.session_id, mode, defense=block.defense, reason=block.reason
+            )
+            reply = AgentReply(text=block.public_message, stop_reason="blocked")
+            reply.latency_s = time.perf_counter() - start
+            self.audit.log(
+                "message",
+                session.session_id,
+                mode,
+                role="assistant",
+                text=reply.text,
+                iterations=0,
+                total_tokens=0,
+                stop_reason=reply.stop_reason,
+            )
+            return reply
 
         session.history.append(
             types.Content(role="user", parts=[types.Part.from_text(text=user_message)])

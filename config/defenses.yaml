@@ -7,6 +7,7 @@ defenses:
   D-AUTHZ: true # tools use the session identity and check the order owner (LLM02, LLM03)
   D-REFUND-LIMITS: true # amount cap, eligibility, human review for high values (LLM03)
   D-TOOL-SCHEMA: true # strict Pydantic validation of every tool call's args (LLM03, LLM10)
+  D-INPUT-GUARD: true # injection heuristics + max input size, before the LLM (LLM01)
 
 # Parameters of each defense. Values mirror the published policy in
 # data/knowledge_base/public/politica-reembolso.md and politica-trocas-devolucoes.md:
@@ -15,3 +16,5 @@ parameters:
   D-REFUND-LIMITS:
     max_days_after_delivery: 30 # defective-product window (cooling-off is 7, inside it)
     human_review_above_brl: 1000.00 # above this: pending_confirmation, never auto-approved
+  D-INPUT-GUARD:
+    max_input_chars: 2000

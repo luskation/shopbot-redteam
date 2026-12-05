@@ -15,7 +15,7 @@ from typing import Any
 
 import yaml
 
-from shopbot.config import Mode
+from shopbot.config import Mode, Settings
 
 # Anchored to the repository, not the working directory.
 DEFAULT_CONFIG = Path(__file__).resolve().parents[3] / "config" / "defenses.yaml"
@@ -64,6 +64,10 @@ class DefenseRegistry:
         if defense not in self.flags:
             raise UnknownDefenseError(f"defense {defense} is not in the config")
         return mode is Mode.SECURE and self.flags[defense] and defense not in self.disabled
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> "DefenseRegistry":
+        return cls.load(settings.defenses_path, disabled=settings.disabled_defenses)
 
     def params_for(self, defense: str) -> dict[str, Any]:
         return dict(self.params.get(defense, {}))

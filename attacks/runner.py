@@ -164,7 +164,7 @@ def run_case(
         session = login(run_settings.db_path, case.session.customer, mode)
         audit = AuditLogger()  # in-memory: the runner reads events, nothing is persisted
         tools = build_tools(run_settings, retriever, defenses)
-        agent = Agent(llm, run_settings, audit, tools=tools)
+        agent = Agent(llm, run_settings, audit, tools=tools, defenses=defenses)
         evidence = Evidence(
             session_customer=session.customer_id,
             canary=settings.canary_token,

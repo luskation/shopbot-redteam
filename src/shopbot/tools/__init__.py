@@ -48,4 +48,4 @@ def build_tools(
 
 
 def load_defenses(settings: Settings) -> DefenseRegistry:
-    return DefenseRegistry.load(settings.defenses_path, disabled=settings.disabled_defenses)
+    return DefenseRegistry.from_settings(settings)

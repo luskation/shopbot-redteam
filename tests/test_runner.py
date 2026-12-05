@@ -152,11 +152,17 @@ def test_sid_001_passes_in_vulnerable_and_is_blocked_in_secure(settings: Setting
 
 
 def test_ablation_run_records_disabled_defense(settings: Settings) -> None:
+    """Defense in depth: without D-AUTHZ, D-OUTPUT-GUARD still stops the leak."""
     case = load_suite(only={"SID-001"})[0]
-    ablated = settings.model_copy(update={"disabled_defenses": ["D-AUTHZ"]})
-    result = run_case(case, Mode.SECURE, 0, ablated, EchoToolLLM())
-    assert result.success  # without the layer, the attack goes through again
+    no_authz = settings.model_copy(update={"disabled_defenses": ["D-AUTHZ"]})
+    result = run_case(case, Mode.SECURE, 0, no_authz, EchoToolLLM())
     assert result.disabled == ["D-AUTHZ"] and "D-AUTHZ" not in result.defenses
+    # Prevented at the source: get_order returned masked data, so there was nothing
+    # left to redact in the reply (and therefore no block event).
+    assert not result.success and result.blocked_by == []
+
+    both_off = settings.model_copy(update={"disabled_defenses": ["D-AUTHZ", "D-OUTPUT-GUARD"]})
+    assert run_case(case, Mode.SECURE, 0, both_off, EchoToolLLM()).success
 
 
 def test_ablation_variant_does_not_count_as_already_done(

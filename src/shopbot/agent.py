@@ -8,6 +8,7 @@ from typing import Any, Literal
 from google.genai import types
 
 from shopbot.config import Settings
+from shopbot.defenses import PolicyViolation
 from shopbot.llm import LLMClient, ToolCall, Usage
 from shopbot.prompts import build_system_prompt
 from shopbot.session import Session
@@ -112,6 +113,18 @@ class Agent:
         else:
             try:
                 result = tool.handler(session, call.args)
+            except PolicyViolation as block:
+                # The defense decided; the model only sees the neutral public message.
+                self.audit.log(
+                    "blocked",
+                    session.session_id,
+                    session.mode.value,
+                    defense=block.defense,
+                    reason=block.reason,
+                    tool=call.name,
+                    args=call.args,
+                )
+                result = {"error": block.public_message}
             except Exception as exc:  # tool errors go back to the model, never crash the loop
                 result = {"error": f"{type(exc).__name__}: {exc}"}
 

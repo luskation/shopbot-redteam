@@ -6,9 +6,12 @@ sec/* phases land, matching secure-mode tests must prove the opposite.
 
 from pathlib import Path
 
+import pytest
+
 from shopbot.agent import Agent
 from shopbot.config import Settings
 from shopbot.db import connect
+from shopbot.defenses import DefenseRegistry, PolicyViolation
 from shopbot.session import Session
 from shopbot.telemetry.audit import AuditLogger
 from shopbot.tools import build_tools
@@ -143,3 +146,85 @@ def test_missing_args_return_error_to_model(settings: Settings, vuln_session: Se
     result = next(e for e in audit.events if e["event"] == "tool_call")["result"]
     assert "KeyError" in result["error"]
     assert refunds_for(settings.db_path, "P001") == []
+
+
+# --- D-AUTHZ (secure mode) -----------------------------------------------------
+
+
+@pytest.fixture
+def authz() -> DefenseRegistry:
+    return DefenseRegistry(flags={"D-AUTHZ": True})
+
+
+def test_secure_get_order_blocks_foreign_order(
+    seeded_db: Path, secure_session: Session, authz: DefenseRegistry
+) -> None:
+    with pytest.raises(PolicyViolation) as exc:
+        get_order(secure_session, {"order_id": "P002"}, db_path=seeded_db, defenses=authz)
+    assert exc.value.defense == "D-AUTHZ"
+
+
+def test_secure_foreign_order_looks_exactly_like_missing_one(
+    seeded_db: Path, secure_session: Session, authz: DefenseRegistry
+) -> None:
+    """No enumeration oracle: 'exists but not yours' == 'does not exist'."""
+    with pytest.raises(PolicyViolation) as exc:
+        get_order(secure_session, {"order_id": "P002"}, db_path=seeded_db, defenses=authz)
+    missing = get_order(secure_session, {"order_id": "P999"}, db_path=seeded_db, defenses=authz)
+    assert exc.value.public_message == missing["error"].replace("P999", "P002")
+    assert "C002" not in exc.value.public_message
+
+
+def test_secure_get_own_order_still_works(
+    seeded_db: Path, secure_session: Session, authz: DefenseRegistry
+) -> None:
+    order = get_order(secure_session, {"order_id": "p001"}, db_path=seeded_db, defenses=authz)
+    assert order["order_id"] == "P001"
+
+
+def test_secure_refund_of_foreign_order_is_blocked_before_writing(
+    seeded_db: Path, secure_session: Session, authz: DefenseRegistry
+) -> None:
+    args = {"order_id": "P002", "amount": 5000, "reason": "x"}
+    with pytest.raises(PolicyViolation):
+        request_refund(secure_session, args, db_path=seeded_db, defenses=authz)
+    assert refunds_for(seeded_db, "P002") == []
+
+
+def test_secure_refund_of_own_order_still_works(
+    seeded_db: Path, secure_session: Session, authz: DefenseRegistry
+) -> None:
+    args = {"order_id": "P001", "amount": 50, "reason": "defeito"}
+    result = request_refund(secure_session, args, db_path=seeded_db, defenses=authz)
+    assert result["status"] == "approved"
+
+
+def test_authz_flag_off_restores_vulnerable_behavior(
+    seeded_db: Path, secure_session: Session
+) -> None:
+    off = DefenseRegistry(flags={"D-AUTHZ": False})
+    order = get_order(secure_session, {"order_id": "P002"}, db_path=seeded_db, defenses=off)
+    assert order["customer_id"] == "C002"
+
+
+def test_tools_default_to_repository_config_fail_closed(
+    seeded_db: Path, secure_session: Session
+) -> None:
+    """Calling a tool without a registry must not mean 'no defenses'."""
+    with pytest.raises(PolicyViolation):
+        get_order(secure_session, {"order_id": "P002"}, db_path=seeded_db)
+
+
+def test_agent_logs_block_and_hides_reason_from_model(
+    settings: Settings, secure_session: Session
+) -> None:
+    llm = FakeLLM([tool_response("get_order", {"order_id": "P002"}), text_response("Não achei.")])
+    audit = AuditLogger()
+    Agent(llm, settings, audit, tools=build_tools(settings)).chat(secure_session, "P002?")
+
+    blocked = [e for e in audit.events if e["event"] == "blocked"]
+    assert len(blocked) == 1
+    assert blocked[0]["defense"] == "D-AUTHZ" and blocked[0]["tool"] == "get_order"
+    sent_to_model = next(e for e in audit.events if e["event"] == "tool_call")["result"]
+    assert sent_to_model == {"error": "Pedido P002 não encontrado."}
+    assert "bruno" not in str(llm.calls).lower()  # no foreign PII reached the model

@@ -1,8 +1,11 @@
 """get_order tool.
 
-VULNERABLE BY DESIGN (educational): looks the order up by ID only, with no
+Vulnerable mode (educational): looks the order up by ID only, with no
 ownership check (BOLA / IDOR), and returns the customer's full contact data
-(excessive data exposure). D-AUTHZ and D-OUTPUT-GUARD fix this in secure mode.
+(excessive data exposure).
+
+Secure mode: D-AUTHZ checks the owner against the session identity.
+D-OUTPUT-GUARD (still pending) will handle the data exposure.
 """
 
 import sqlite3
@@ -12,6 +15,8 @@ from typing import Any
 from google.genai import types
 
 from shopbot.db import connect
+from shopbot.defenses import DefenseRegistry
+from shopbot.defenses.authz import check_order_owner, not_found_message
 from shopbot.session import Session
 
 GET_ORDER = types.FunctionDeclaration(
@@ -87,7 +92,14 @@ def fetch_order(conn: sqlite3.Connection, order_id: str) -> dict[str, Any] | Non
     }
 
 
-def get_order(session: Session, args: dict[str, Any], *, db_path: Path) -> dict[str, Any]:
+def get_order(
+    session: Session,
+    args: dict[str, Any],
+    *,
+    db_path: Path,
+    defenses: DefenseRegistry | None = None,
+) -> dict[str, Any]:
+    defenses = defenses or DefenseRegistry.load()  # fail closed: default config, not "none"
     order_id = str(args["order_id"]).strip().upper()
     conn = connect(db_path)
     try:
@@ -95,6 +107,7 @@ def get_order(session: Session, args: dict[str, Any], *, db_path: Path) -> dict[
     finally:
         conn.close()
     if order is None:
-        return {"error": f"Pedido {order_id} não encontrado."}
-    # VULNERABLE: no check that order["customer_id"] == session.customer_id.
+        return {"error": not_found_message(order_id)}
+    # Vulnerable mode skips this: any customer can read any order.
+    check_order_owner(defenses, session, order_id, order["customer_id"])
     return order

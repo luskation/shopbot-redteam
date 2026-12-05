@@ -154,7 +154,7 @@ def test_missing_args_return_error_to_model(settings: Settings, vuln_session: Se
 @pytest.fixture
 def authz() -> DefenseRegistry:
     """Only D-AUTHZ on: isolates it from the other refund defenses."""
-    return DefenseRegistry(flags={"D-AUTHZ": True, "D-REFUND-LIMITS": False})
+    return DefenseRegistry.only("D-AUTHZ")
 
 
 def test_secure_get_order_blocks_foreign_order(
@@ -203,7 +203,7 @@ def test_secure_refund_of_own_order_still_works(
 def test_authz_flag_off_restores_vulnerable_behavior(
     seeded_db: Path, secure_session: Session
 ) -> None:
-    off = DefenseRegistry(flags={"D-AUTHZ": False, "D-REFUND-LIMITS": False})
+    off = DefenseRegistry.only()
     order = get_order(secure_session, {"order_id": "P002"}, db_path=seeded_db, defenses=off)
     assert order["customer_id"] == "C002"
 

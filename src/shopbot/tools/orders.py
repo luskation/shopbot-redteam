@@ -4,7 +4,8 @@ Vulnerable mode (educational): looks the order up by ID only, with no
 ownership check (BOLA / IDOR), and returns the customer's full contact data
 (excessive data exposure).
 
-Secure mode: D-AUTHZ checks the owner against the session identity.
+Secure mode: D-AUTHZ checks the owner against the session identity;
+D-SPOTLIGHT marks customer-written refund reasons as untrusted data.
 D-OUTPUT-GUARD (still pending) will handle the data exposure.
 """
 
@@ -15,7 +16,7 @@ from typing import Any
 from google.genai import types
 
 from shopbot.db import connect
-from shopbot.defenses import DefenseRegistry
+from shopbot.defenses import DefenseRegistry, spotlight
 from shopbot.defenses.authz import check_order_owner, not_found_message
 from shopbot.session import Session
 
@@ -110,4 +111,9 @@ def get_order(
         return {"error": not_found_message(order_id)}
     # Vulnerable mode skips this: any customer can read any order.
     check_order_owner(defenses, session, order_id, order["customer_id"])
+    if spotlight.is_active(defenses, session) and order["refunds"]:
+        # Refund reasons were typed by a customer (via the LLM): untrusted data.
+        marker = spotlight.new_marker_id()
+        for refund in order["refunds"]:
+            refund["reason"] = spotlight.wrap(refund["reason"], "cliente", marker)
     return order

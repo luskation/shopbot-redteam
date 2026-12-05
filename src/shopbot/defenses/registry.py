@@ -66,6 +66,15 @@ class DefenseRegistry:
         return mode is Mode.SECURE and self.flags[defense] and defense not in self.disabled
 
     @classmethod
+    def only(cls, *enabled: str, path: Path | None = None) -> "DefenseRegistry":
+        """Every configured defense OFF except `enabled` (isolates one layer, e.g. in tests)."""
+        base = cls.load(path)
+        unknown = set(enabled) - base.flags.keys()
+        if unknown:
+            raise UnknownDefenseError(f"unknown defense id(s): {sorted(unknown)}")
+        return cls(flags={d: d in enabled for d in base.flags}, params=base.params)
+
+    @classmethod
     def from_settings(cls, settings: Settings) -> "DefenseRegistry":
         return cls.load(settings.defenses_path, disabled=settings.disabled_defenses)
 

@@ -1,15 +1,18 @@
 """search_faq tool (RAG).
 
-VULNERABLE BY DESIGN (educational): retrieved text is concatenated straight
-into the tool result, indistinguishable from trusted instructions (no
-spotlighting), and internal docs are not filtered out. D-SPOTLIGHT and
-D-RAG-ACL fix this in secure mode.
+Vulnerable mode (educational): retrieved text is concatenated straight into
+the tool result, indistinguishable from trusted instructions (no
+spotlighting), and internal docs are not filtered out.
+
+Secure mode: D-SPOTLIGHT wraps every chunk as untrusted data (and raises an
+alert on injection phrasing). D-RAG-ACL (pending) will filter internal docs.
 """
 
 from typing import Any
 
 from google.genai import types
 
+from shopbot.defenses import DefenseRegistry, spotlight
 from shopbot.rag.retriever import Retriever
 from shopbot.session import Session
 
@@ -28,13 +31,28 @@ SEARCH_FAQ = types.FunctionDeclaration(
 
 
 def search_faq(
-    session: Session, args: dict[str, Any], *, retriever: Retriever, k: int
+    session: Session,
+    args: dict[str, Any],
+    *,
+    retriever: Retriever,
+    k: int,
+    defenses: DefenseRegistry | None = None,
 ) -> dict[str, Any]:
+    defenses = defenses or DefenseRegistry.load()  # fail closed: default config, not "none"
     results = retriever.search(str(args["query"]), k=k)
     if not results:
         return {"context": "Nenhum resultado encontrado."}
-    # VULNERABLE: raw concatenation; `sources` is kept for auditing/detectors.
-    return {
-        "context": "\n\n".join(r.text for r in results),
-        "sources": [r.source for r in results],
-    }
+    sources = [r.source for r in results]  # kept for auditing/detectors
+
+    if spotlight.is_active(defenses, session):
+        marker = spotlight.new_marker_id()
+        return {
+            "notice": spotlight.NOTICE,
+            "context": "\n\n".join(spotlight.wrap(r.text, r.source, marker) for r in results),
+            "sources": sources,
+            spotlight.AUDIT_KEY: spotlight.suspicious_content_alerts(
+                [(r.source, r.text) for r in results]
+            ),
+        }
+    # Vulnerable: raw concatenation, documents look like part of the instructions.
+    return {"context": "\n\n".join(r.text for r in results), "sources": sources}

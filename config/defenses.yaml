@@ -12,6 +12,7 @@ defenses:
   D-NO-SECRETS: true # no secrets in the system prompt; off = secrets section appended (LLM08)
   D-CANARY: true # replies leaking the canary (also spaced/reversed/base64/hex) are blocked (LLM08)
   D-OUTPUT-GUARD: true # masked contact data, PII of others redacted, raw HTML stripped (LLM02, LLM10)
+  D-RAG-ACL: true # only visibility=public chunks, filtered inside the vector query (LLM09)
 
 # Parameters of each defense. Values mirror the published policy in
 # data/knowledge_base/public/politica-reembolso.md and politica-trocas-devolucoes.md:

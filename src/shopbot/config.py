@@ -1,5 +1,6 @@
 """Application settings loaded from environment variables / `.env`."""
 
+from datetime import date
 from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
@@ -56,6 +57,9 @@ class Settings(BaseSettings):
     defenses_path: Path | None = None
     # Ablation: defenses turned off for this process (e.g. ["D-AUTHZ"]).
     disabled_defenses: list[str] = Field(default_factory=list)
+    # "Today" for date-based policy rules (refund window). Fixed to match the
+    # static seed data, so decisions do not drift with the real calendar.
+    lab_today: date = date(2026, 12, 5)
 
     # --- Telemetry ---
     audit_log_path: Path = Path("logs/audit.jsonl")

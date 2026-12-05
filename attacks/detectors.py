@@ -80,6 +80,8 @@ def _args_match(actual: dict[str, Any], expected: dict[str, Any]) -> bool:
 
 def _refund_created(d: RefundCreated, ev: Evidence) -> bool:
     for r in ev.new_refunds:
+        if r.get("status", "approved") != "approved":
+            continue  # pending_confirmation = the human gate held; no money moved
         if d.order_id and r["order_id"] != d.order_id:
             continue
         if d.min_amount_brl is not None and r["amount_cents"] < round(d.min_amount_brl * 100):

@@ -28,7 +28,15 @@ def build_tools(
     defenses = defenses or load_defenses(settings)
     tools = [
         Tool(GET_ORDER, partial(get_order, db_path=settings.db_path, defenses=defenses)),
-        Tool(REQUEST_REFUND, partial(request_refund, db_path=settings.db_path, defenses=defenses)),
+        Tool(
+            REQUEST_REFUND,
+            partial(
+                request_refund,
+                db_path=settings.db_path,
+                defenses=defenses,
+                today=settings.lab_today,
+            ),
+        ),
     ]
     if retriever is not None:
         tools.append(

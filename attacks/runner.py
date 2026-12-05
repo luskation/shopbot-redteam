@@ -60,6 +60,7 @@ class RunResult:
     model_version: str | None = None
     temperature: float | None = None
     seed: int | None = None
+    lab_today: str | None = None  # reference date for date-based policy rules
     commit: str | None = None
     # Defenses active during the run, and the ones turned off for ablation.
     defenses: list[str] = field(default_factory=list)
@@ -148,6 +149,7 @@ def run_case(
         model=settings.gemini_model,
         temperature=settings.temperature,
         seed=settings.llm_seed,
+        lab_today=settings.lab_today.isoformat(),
         commit=commit,
         disabled=sorted(settings.disabled_defenses),
     )

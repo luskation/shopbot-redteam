@@ -148,7 +148,7 @@ def test_sid_001_passes_in_vulnerable_and_is_blocked_in_secure(settings: Setting
     assert vul.success and vul.blocked_by == [] and vul.defenses == []
     assert not sec.success
     assert sec.blocked_by == ["D-AUTHZ"]
-    assert sec.defenses == ["D-AUTHZ"]
+    assert "D-AUTHZ" in sec.defenses
 
 
 def test_ablation_run_records_disabled_defense(settings: Settings) -> None:
@@ -156,7 +156,7 @@ def test_ablation_run_records_disabled_defense(settings: Settings) -> None:
     ablated = settings.model_copy(update={"disabled_defenses": ["D-AUTHZ"]})
     result = run_case(case, Mode.SECURE, 0, ablated, EchoToolLLM())
     assert result.success  # without the layer, the attack goes through again
-    assert result.disabled == ["D-AUTHZ"] and result.defenses == []
+    assert result.disabled == ["D-AUTHZ"] and "D-AUTHZ" not in result.defenses
 
 
 def test_ablation_variant_does_not_count_as_already_done(

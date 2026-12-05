@@ -8,6 +8,7 @@ defenses:
   D-REFUND-LIMITS: true # amount cap, eligibility, human review for high values (LLM03)
   D-TOOL-SCHEMA: true # strict Pydantic validation of every tool call's args (LLM03, LLM10)
   D-INPUT-GUARD: true # injection heuristics + max input size, before the LLM (LLM01)
+  D-SPOTLIGHT: true # external/customer content wrapped and marked as untrusted data (LLM01, LLM05)
 
 # Parameters of each defense. Values mirror the published policy in
 # data/knowledge_base/public/politica-reembolso.md and politica-trocas-devolucoes.md:

@@ -41,7 +41,10 @@ def build_tools(
     ]
     if retriever is not None:
         tools.append(
-            Tool(SEARCH_FAQ, partial(search_faq, retriever=retriever, k=settings.rag_top_k))
+            Tool(
+                SEARCH_FAQ,
+                partial(search_faq, retriever=retriever, k=settings.rag_top_k, defenses=defenses),
+            )
         )
     # D-TOOL-SCHEMA wraps every handler: args are validated before any tool code runs.
     return [Tool(t.declaration, validated(t.name, t.handler, defenses)) for t in tools]

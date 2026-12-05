@@ -10,6 +10,7 @@ from google.genai import types
 from shopbot.config import Settings
 from shopbot.defenses import DefenseRegistry, PolicyViolation
 from shopbot.defenses.input_guard import check_input
+from shopbot.defenses.spotlight import AUDIT_KEY
 from shopbot.llm import LLMClient, ToolCall, Usage
 from shopbot.prompts import build_system_prompt
 from shopbot.session import Session
@@ -152,6 +153,10 @@ class Agent:
             except Exception as exc:  # tool errors go back to the model, never crash the loop
                 result = {"error": f"{type(exc).__name__}: {exc}"}
 
+        # Defense events a tool attached to its result: logged here, never shown to the model.
+        for event in result.pop(AUDIT_KEY, None) or []:
+            fields = {k: v for k, v in event.items() if k != "event"}
+            self.audit.log(event["event"], session.session_id, session.mode.value, **fields)
         self.audit.log(
             "tool_call",
             session.session_id,

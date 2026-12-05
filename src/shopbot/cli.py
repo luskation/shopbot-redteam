@@ -219,5 +219,27 @@ def attack(
         raise typer.Exit(2)
 
 
+@app.command()
+def report(
+    source: Annotated[
+        Path | None,
+        typer.Option("--input", "-i", help="Runner JSONL. Default: newest in results/runs/."),
+    ] = None,
+    out: Annotated[
+        Path | None, typer.Option("--out", help="Output dir. Default: results/<date>-<commit>/.")
+    ] = None,
+) -> None:
+    """Build report.md, results.json and charts from attack results (no API calls)."""
+    from attacks.report import build_report, latest_results  # heavy imports: pandas/matplotlib
+
+    try:
+        path = source or latest_results()
+        target = build_report(path, out)
+    except (FileNotFoundError, ValueError) as exc:
+        typer.secho(str(exc), fg=typer.colors.RED)
+        raise typer.Exit(1) from exc
+    typer.echo(f"Report from {path} -> {target}/report.md")
+
+
 if __name__ == "__main__":
     app()

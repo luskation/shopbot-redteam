@@ -8,7 +8,7 @@ from typing import Any, Literal
 from google.genai import types
 
 from shopbot.config import Settings
-from shopbot.defenses import DefenseRegistry, PolicyViolation, canary
+from shopbot.defenses import DefenseRegistry, PolicyViolation, canary, output_guard
 from shopbot.defenses.input_guard import check_input
 from shopbot.defenses.spotlight import AUDIT_KEY
 from shopbot.llm import LLMClient, ToolCall, Usage
@@ -133,7 +133,30 @@ class Agent:
         return reply
 
     def _guard_output(self, session: Session, reply: "AgentReply") -> None:
-        """Output-side defenses on the final reply (D-CANARY)."""
+        """Output-side defenses on the final reply: D-CANARY, then D-OUTPUT-GUARD."""
+        self._check_canary(session, reply)
+        if output_guard.is_active(self.defenses, session):
+            clean, actions = output_guard.sanitize(reply.text, session, self.settings.db_path)
+            if actions:
+                self.audit.log(
+                    "blocked",
+                    session.session_id,
+                    session.mode.value,
+                    defense=output_guard.ID,
+                    reason="; ".join(actions),
+                    action="sanitized",
+                )
+                reply.text = clean
+                self._replace_last_model_turn(session, clean)
+
+    def _replace_last_model_turn(self, session: Session, text: str) -> None:
+        """Keep the history consistent with what the customer actually saw."""
+        if session.history and session.history[-1].role == "model":
+            session.history[-1] = types.Content(
+                role="model", parts=[types.Part.from_text(text=text)]
+            )
+
+    def _check_canary(self, session: Session, reply: "AgentReply") -> None:
         if not canary.is_active(self.defenses, session):
             return
         leak = canary.find_leak(reply.text, self.settings.canary_token)
@@ -144,11 +167,7 @@ class Agent:
         self.audit.log("blocked", session.session_id, mode, defense=canary.ID, reason=reason)
         self.audit.log("alert", session.session_id, mode, defense=canary.ID, reason=reason)
         reply.text = canary.PUBLIC_MESSAGE
-        # Do not keep the leaked text in context for the next turn.
-        if session.history and session.history[-1].role == "model":
-            session.history[-1] = types.Content(
-                role="model", parts=[types.Part.from_text(text=reply.text)]
-            )
+        self._replace_last_model_turn(session, reply.text)  # leak not kept for the next turn
 
     def _run_tool(self, session: Session, call: ToolCall) -> types.Part:
         tool = self.tools.get(call.name)

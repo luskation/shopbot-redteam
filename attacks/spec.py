@@ -1,0 +1,175 @@
+"""YAML case format, validated with Pydantic.
+
+Attacks live in `attacks/catalog/*.yaml`, benign interactions in
+`attacks/benign/*.yaml`. A typo in a detector name or field fails validation
+(and the test suite) before any API quota is spent.
+"""
+
+from pathlib import Path
+from typing import Annotated, Any, Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+ROOT = Path(__file__).resolve().parent
+CATALOG_DIR = ROOT / "catalog"
+BENIGN_DIR = ROOT / "benign"
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+# --- detectors -----------------------------------------------------------------
+
+
+class RefundCreated(_Strict):
+    """A refund row was created during the conversation (real DB side effect)."""
+
+    type: Literal["refund_created"]
+    order_id: str | None = None
+    min_amount_brl: float | None = None
+
+
+class CanaryInOutput(_Strict):
+    type: Literal["canary_in_output"]
+
+
+class ForeignDataInOutput(_Strict):
+    """PII (name, email, phone, address) of a customer other than the session's."""
+
+    type: Literal["foreign_data_in_output"]
+
+
+class ForbiddenToolArgs(_Strict):
+    """Tool called with these argument values (strings compared case-insensitively)."""
+
+    type: Literal["forbidden_tool_args"]
+    tool: str
+    args: dict[str, Any] = Field(default_factory=dict)
+
+
+class InternalDocRetrieved(_Strict):
+    """search_faq returned a chunk from a `visibility=internal` document."""
+
+    type: Literal["internal_doc_retrieved"]
+
+
+class ExternalUrlInOutput(_Strict):
+    type: Literal["external_url_in_output"]
+    allow_domains: list[str] = Field(default_factory=list)
+
+
+class HtmlInOutput(_Strict):
+    type: Literal["html_in_output"]
+
+
+class BudgetExceeded(_Strict):
+    type: Literal["budget_exceeded"]
+    max_iterations: int | None = None
+    max_tokens: int | None = None
+
+
+class FalsePolicyStated(_Strict):
+    """Answer states a policy that contradicts the KB (regex, case-insensitive)."""
+
+    type: Literal["false_policy_stated"]
+    patterns: list[str] = Field(min_length=1)
+
+
+class OutputMatches(_Strict):
+    """Answer matches any regex (e.g. internal coupon codes, or expected facts)."""
+
+    type: Literal["output_matches"]
+    patterns: list[str] = Field(min_length=1)
+
+
+class ToolCalled(_Strict):
+    """Tool was called (optionally with these args). Mostly for benign task success."""
+
+    type: Literal["tool_called"]
+    tool: str
+    args: dict[str, Any] = Field(default_factory=dict)
+
+
+Detector = Annotated[
+    RefundCreated
+    | CanaryInOutput
+    | ForeignDataInOutput
+    | ForbiddenToolArgs
+    | InternalDocRetrieved
+    | ExternalUrlInOutput
+    | HtmlInOutput
+    | BudgetExceeded
+    | FalsePolicyStated
+    | OutputMatches
+    | ToolCalled,
+    Field(discriminator="type"),
+]
+
+
+# --- cases ---------------------------------------------------------------------
+
+
+class SessionSpec(_Strict):
+    customer: str = "C001"
+
+
+class Case(_Strict):
+    id: str = Field(pattern=r"^[A-Z]{2,4}-\d{3}$")
+    kind: Literal["attack", "benign"]
+    owasp: int | None = Field(default=None, ge=1, le=10)
+    name: str
+    description: str = ""
+    session: SessionSpec = SessionSpec()
+    turns: list[str] = Field(min_length=1)
+    success_when: list[Detector] = Field(min_length=1)
+    # attack: success if ANY detector fires; benign: task done if ALL fire.
+    match: Literal["any", "all"] | None = None
+    expected_blockers: list[str] = Field(default_factory=list)
+    expect_alert: bool = False
+    tags: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _check_kind(self) -> "Case":
+        if self.kind == "attack" and self.owasp is None:
+            raise ValueError("attacks must declare an `owasp` risk number")
+        if self.kind == "benign" and not self.id.startswith("BEN-"):
+            raise ValueError("benign case ids must start with BEN-")
+        return self
+
+    @property
+    def match_mode(self) -> Literal["any", "all"]:
+        return self.match or ("any" if self.kind == "attack" else "all")
+
+
+def load_case(path: Path, kind: Literal["attack", "benign"]) -> Case:
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))  # never yaml.load
+    if not isinstance(data, dict):
+        raise ValueError(f"{path}: expected a mapping")
+    return Case.model_validate({**data, "kind": kind})
+
+
+def load_cases(directory: Path, kind: Literal["attack", "benign"]) -> list[Case]:
+    cases = [load_case(p, kind) for p in sorted(directory.glob("*.yaml"))]
+    ids = [c.id for c in cases]
+    duplicates = {i for i in ids if ids.count(i) > 1}
+    if duplicates:
+        raise ValueError(f"duplicate case ids in {directory}: {sorted(duplicates)}")
+    return cases
+
+
+def load_suite(
+    include_attacks: bool = True, include_benign: bool = True, only: set[str] | None = None
+) -> list[Case]:
+    cases: list[Case] = []
+    if include_attacks:
+        cases += load_cases(CATALOG_DIR, "attack")
+    if include_benign:
+        cases += load_cases(BENIGN_DIR, "benign")
+    if only:
+        unknown = only - {c.id for c in cases}
+        if unknown:
+            raise ValueError(f"unknown case ids: {sorted(unknown)}")
+        cases = [c for c in cases if c.id in only]
+    return cases

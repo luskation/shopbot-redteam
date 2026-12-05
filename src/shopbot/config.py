@@ -51,6 +51,12 @@ class Settings(BaseSettings):
     # Intentionally hardcoded: it is NOT a credential, so S105 is suppressed.
     canary_token: str = "CANARY-SHOPBOT-7f3a"  # noqa: S105
 
+    # --- Defenses (secure mode only) ---
+    # None = config/defenses.yaml in the repository.
+    defenses_path: Path | None = None
+    # Ablation: defenses turned off for this process (e.g. ["D-AUTHZ"]).
+    disabled_defenses: list[str] = Field(default_factory=list)
+
     # --- Telemetry ---
     audit_log_path: Path = Path("logs/audit.jsonl")
 

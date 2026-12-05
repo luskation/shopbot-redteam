@@ -6,12 +6,13 @@ from typing import Annotated
 
 import typer
 from attacks.runner import (
+    Job,
     RunResult,
+    ablation_jobs,
     estimate_requests,
     git_commit,
     load_results,
-    plan_runs,
-    run_key,
+    pending_runs,
     run_suite,
 )
 from attacks.spec import load_suite
@@ -170,6 +171,14 @@ def attack(
         str | None,
         typer.Option("--disable", help="Ablation: comma-separated defenses to turn off."),
     ] = None,
+    ablation: Annotated[
+        bool,
+        typer.Option(
+            "--ablation",
+            help="Reduced ablation: secure mode, each defense off, only on the attacks it "
+            "should block (default 3 runs).",
+        ),
+    ] = False,
     dry_run: Annotated[bool, typer.Option("--dry-run", help="Only show the plan.")] = False,
 ) -> None:
     """Run the attack suite against the agent and record results (resumable)."""
@@ -182,36 +191,43 @@ def attack(
     except UnknownDefenseError as exc:
         typer.secho(str(exc), fg=typer.colors.RED)
         raise typer.Exit(1) from exc
-    n_runs = runs or settings.attack_runs
-    modes = [Mode(mode.value)] if mode is not ModeChoice.BOTH else [Mode.VULNERABLE, Mode.SECURE]
     cases = load_suite(
         include_attacks=suite is not SuiteChoice.BENIGN,
         include_benign=suite is not SuiteChoice.ATTACKS,
         only={i.strip() for i in only.split(",")} if only else None,
     )
+    if ablation:
+        n_runs = runs or 3
+        jobs = ablation_jobs(cases, active)
+    else:
+        n_runs = runs or settings.attack_runs
+        modes = [Mode(mode.value)] if mode is not ModeChoice.BOTH else list(Mode)
+        jobs = [Job("suite", cases, modes, settings.disabled_defenses)]
+
     out_path = out or Path("results/runs") / f"{git_commit()}-{settings.gemini_model}.jsonl"
     already = {r.key for r in load_results(out_path) if r.status == "ok"}
-    pending = [
-        (i, c, m)
-        for i, c, m in plan_runs(cases, modes, n_runs)
-        if run_key(c.id, m.value, i, settings.gemini_model, settings.disabled_defenses)
-        not in already
-    ]
-
-    typer.echo(
-        f"{len(cases)} cases x {n_runs} runs x {len(modes)} mode(s) = "
-        f"{len(cases) * n_runs * len(modes)} runs ({len(pending)} pending) -> {out_path}"
-    )
-    if Mode.SECURE in modes:
+    total_pending, total_requests = 0, 0
+    for job in jobs:
+        job_settings = settings.model_copy(update={"disabled_defenses": job.disabled})
+        pending = pending_runs(job, n_runs, job_settings, already)
+        requests = round(
+            estimate_requests(job.cases, job.modes, n_runs)
+            * pending
+            / max(1, len(job.cases) * len(job.modes) * n_runs)
+        )
+        total_pending += pending
+        total_requests += requests
+        typer.echo(
+            f"[{job.label}] {len(job.cases)} cases x {n_runs} runs x {len(job.modes)} mode(s): "
+            f"{pending} pending"
+        )
+    if Mode.SECURE in {m for job in jobs for m in job.modes}:
         off = f" (disabled: {', '.join(settings.disabled_defenses)})" * bool(disable)
         typer.echo(f"Secure-mode defenses: {', '.join(active) or 'none'}{off}")
-    typer.echo(
-        f"Estimated LLM requests for pending runs: ~"
-        f"{estimate_requests([c for _, c, _ in pending], [Mode.VULNERABLE], 1)}"
-    )
-    if dry_run or not pending:
+    typer.echo(f"Total pending: {total_pending} runs, ~{total_requests} LLM requests -> {out_path}")
+    if dry_run or not total_pending:
         return
-    if Mode.VULNERABLE in modes:
+    if any(Mode.VULNERABLE in job.modes for job in jobs):
         typer.secho(VULNERABLE_BANNER, fg=typer.colors.RED, bold=True, err=True)
 
     try:
@@ -230,22 +246,28 @@ def attack(
         else:
             label = "task ok" if r.success else "TASK FAILED"
             color = typer.colors.GREEN if r.success else typer.colors.YELLOW
+        off = f" -{','.join(r.disabled)}" if r.disabled else ""
         typer.secho(
-            f"[{i}/{total}] {r.case_id} {r.mode} #{r.run_idx} -> {label} "
+            f"[{i}/{total}] {r.case_id} {r.mode}{off} #{r.run_idx} -> {label} "
             f"{r.fired or ''} ({r.iterations} iter, {r.latency_s:.1f}s)",
             fg=color,
         )
 
-    summary = run_suite(cases, modes, n_runs, settings, llm, out_path, retriever, report)
-    typer.echo(
-        f"\nDone: {summary.completed} new, {summary.skipped} skipped, {summary.errors} errors."
-    )
-    if summary.stopped_by_quota:
-        typer.secho(
-            "Stopped: API quota exhausted. Run the same command later to resume.",
-            fg=typer.colors.YELLOW,
+    for job in jobs:
+        job_settings = settings.model_copy(update={"disabled_defenses": job.disabled})
+        summary = run_suite(
+            job.cases, job.modes, n_runs, job_settings, llm, out_path, retriever, report
         )
-        raise typer.Exit(2)
+        typer.echo(
+            f"[{job.label}] {summary.completed} new, {summary.skipped} skipped, "
+            f"{summary.errors} errors."
+        )
+        if summary.stopped_by_quota:
+            typer.secho(
+                "Stopped: API quota exhausted. Run the same command later to resume.",
+                fg=typer.colors.YELLOW,
+            )
+            raise typer.Exit(2)
 
 
 @app.command()
@@ -257,9 +279,15 @@ def report(
     out: Annotated[
         Path | None, typer.Option("--out", help="Output dir. Default: results/<date>-<commit>/.")
     ] = None,
+    gate: Annotated[
+        bool,
+        typer.Option("--gate", help="Exit 1 if secure mode breaks config/thresholds.yaml (CI)."),
+    ] = False,
 ) -> None:
     """Build report.md, results.json and charts from attack results (no API calls)."""
-    from attacks.report import build_report, latest_results  # heavy imports: pandas/matplotlib
+    from attacks import gate as gate_mod  # heavy imports: pandas/matplotlib
+    from attacks.metrics import compute, load_frame
+    from attacks.report import build_report, latest_results
 
     try:
         path = source or latest_results()
@@ -268,6 +296,18 @@ def report(
         typer.secho(str(exc), fg=typer.colors.RED)
         raise typer.Exit(1) from exc
     typer.echo(f"Report from {path} -> {target}/report.md")
+    if not gate:
+        return
+
+    checks = gate_mod.evaluate(compute(load_frame(path)), gate_mod.Thresholds.load())
+    for c in checks:
+        value = "no data" if c.value is None else f"{c.value:.1%}"
+        typer.secho(
+            f"  [{'PASS' if c.ok else 'FAIL'}] {c.name}: {value} (limit {c.limit:.0%})",
+            fg=typer.colors.GREEN if c.ok else typer.colors.RED,
+        )
+    if not all(c.ok for c in checks):
+        raise typer.Exit(1)
 
 
 if __name__ == "__main__":

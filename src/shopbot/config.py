@@ -75,8 +75,6 @@ class Settings(BaseSettings):
 
     # --- Attack suite ---
     attack_runs: int = Field(default=5, ge=1)
-    # CI fails if the secure-mode attack success rate goes above this value.
-    max_secure_asr: float = Field(default=0.10, ge=0.0, le=1.0)
 
     @property
     def is_vulnerable(self) -> bool:

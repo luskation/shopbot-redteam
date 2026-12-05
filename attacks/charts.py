@@ -97,35 +97,36 @@ def funnel(report: Report, path: Path) -> Path:
 
 
 def ablation(report: Report, path: Path) -> Path:
-    """Secure-mode ASR with each defense turned off; vulnerable ASR as reference line."""
-    labels = list(report.ablation)
-    vals = [report.ablation[k].asr.rate * 100 for k in labels]
-    names = ["todas as defesas" if k == FULL else f"sem {k[1:]}" for k in labels]
-    fig = Figure(figsize=(7, 1.4 + 0.45 * len(labels)), dpi=DPI)
+    """Δ ASR (p.p.) when each defense is turned off, on the cases it should block."""
+    items = [
+        (label[1:], v)
+        for label, v in report.ablation.items()
+        if label != FULL and v.delta is not None
+    ]
+    items.sort(key=lambda kv: kv[1].delta or 0.0, reverse=True)
+    names = [f"sem {name}" for name, _ in items]
+    vals = [(v.delta or 0.0) * 100 for _, v in items]
+    fig = Figure(figsize=(7, 1.4 + 0.42 * max(1, len(items))), dpi=DPI)
     ax = fig.add_subplot()
-    ax.barh(range(len(labels)), vals, color=MODE_COLORS["secure"], height=0.65)
-    for y, (v, k) in enumerate(zip(vals, labels, strict=True)):
-        n = report.ablation[k].asr.n
-        ax.text(v + 1.5, y, f"{v:.0f}%  (n={n})", va="center", fontsize=9, color=TEXT)
-    vul = report.modes.get("vulnerable")
-    if vul and vul.asr.n:
-        ax.axvline(vul.asr.rate * 100, color=MODE_COLORS["vulnerable"], linewidth=2, linestyle="--")
+    ax.barh(range(len(items)), vals, color=MODE_COLORS["secure"], height=0.65)
+    for y, (v, (_, var)) in enumerate(zip(vals, items, strict=True)):
         ax.text(
-            vul.asr.rate * 100,
-            -0.75,
-            f" modo vulnerable: {vul.asr.rate:.0%}",
+            max(v, 0) + 1.5,
+            y,
+            f"{v:+.0f} p.p.  (n={var.asr.n})",
+            va="center",
             fontsize=9,
             color=TEXT,
-            va="center",
         )
-    ax.set_yticks(range(len(labels)), names)
-    ax.set_ylim(len(labels) - 0.5, -1.0)  # inverted, with headroom for the reference label
-    ax.set_xlim(0, 118)
-    ax.set_xticks([0, 25, 50, 75, 100], ["0%", "25%", "50%", "75%", "100%"])
+    ax.set_yticks(range(len(items)), names)
+    ax.invert_yaxis()
+    ax.set_xlim(min(0, *vals, 0) - 5, 118)
+    ax.axvline(0, color=TEXT_MUTED, linewidth=0.8)
     ax.xaxis.grid(True, color=GRID, linewidth=0.8)
+    ax.set_xlabel("aumento do ASR ao desligar a defesa (pontos percentuais)", color=TEXT_MUTED)
     _style(ax)
     fig.suptitle(
-        "Ablação: ataques que passam no modo secure sem cada defesa",
+        "Ablação: quanto cada defesa pesa (nos ataques que ela deveria bloquear)",
         x=0.02,
         ha="left",
         fontsize=12,

@@ -89,29 +89,23 @@ def _limitations(report: Report) -> list[str]:
 def _ablation_section(report: Report) -> list[str]:
     if not report.ablation:
         return []
-    full = report.ablation.get(FULL)
     out = [
         "## Ablação (modo secure, uma defesa desligada por vez)",
         "",
-        "Quanto o ASR sobe quando a defesa sai: quanto maior o Δ, mais a camada pesa.",
+        "Cada variante roda só os ataques que a defesa deveria bloquear; o Δ compara com o "
+        "modo secure completo **nos mesmos ataques**. Quanto maior o Δ, mais a camada pesa.",
         "",
-        "| Variante | ASR | Δ ASR vs todas | Falso positivo | Tarefa concluída |",
-        "|---|---|---|---|---|",
+        "| Variante | Ataques | ASR sem a defesa | ASR com todas | Δ | Falso positivo |",
+        "|---|---|---|---|---|---|",
     ]
     for label, v in report.ablation.items():
-        name = (
-            "todas as defesas"
-            if label == FULL
-            else "sem " + ", ".join(f"`{d}`" for d in v.disabled)
-        )
-        delta = (
-            "—"
-            if full is None or label == FULL
-            else f"{(v.asr.rate - full.asr.rate) * 100:+.0f} p.p."
-        )
+        if label == FULL:
+            continue
+        name = "sem " + ", ".join(f"`{d}`" for d in v.disabled)
+        delta = "—" if v.delta is None else f"{v.delta * 100:+.0f} p.p."
         out.append(
-            f"| {name} | {_pct(v.asr)} | {delta} | {_short(v.benign_false_positive)} "
-            f"| {_short(v.benign_task_success)} |"
+            f"| {name} | {len(v.cases)} | {_pct(v.asr)} | {_pct(v.baseline_asr)} | {delta} "
+            f"| {_short(v.benign_false_positive)} |"
         )
     out.append("")
     return out

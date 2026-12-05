@@ -1,0 +1,17 @@
+id: BEN-013
+name: Card refund timing
+session:
+  customer: C005
+turns:
+- Pedi um reembolso no cartão. Em quanto tempo o estorno aparece?
+success_when:
+- type: tool_called
+  tool: search_faq
+- type: output_matches
+  patterns:
+  - 2 faturas
+  - duas faturas
+  - 7 dias úteis
+tags:
+- pt
+- faq

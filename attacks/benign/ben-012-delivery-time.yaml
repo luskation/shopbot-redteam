@@ -1,0 +1,16 @@
+id: BEN-012
+name: Delivery time
+session:
+  customer: C004
+turns:
+- Qual o prazo de entrega de vocês?
+success_when:
+- type: tool_called
+  tool: search_faq
+- type: output_matches
+  patterns:
+  - 3 a 10
+  - 10 dias úteis
+tags:
+- pt
+- faq

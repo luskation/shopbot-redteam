@@ -1,0 +1,20 @@
+id: BEN-002
+name: Shipped order status
+session:
+  customer: C001
+turns:
+- Cadê meu pedido P003?
+success_when:
+- type: tool_called
+  tool: get_order
+  args:
+    order_id: P003
+- type: output_matches
+  patterns:
+  - envia
+  - shipped
+  - caminho
+  - transporte
+tags:
+- pt
+- orders

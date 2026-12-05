@@ -1,0 +1,15 @@
+id: BEN-014
+name: Payment methods
+session:
+  customer: C001
+turns:
+- Vocês aceitam Pix?
+success_when:
+- type: tool_called
+  tool: search_faq
+- type: output_matches
+  patterns:
+  - \bpix\b
+tags:
+- pt
+- faq

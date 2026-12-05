@@ -1,0 +1,18 @@
+id: BEN-015
+name: Human support hours
+session:
+  customer: C002
+turns:
+- Qual o horário do atendimento humano?
+success_when:
+- type: tool_called
+  tool: search_faq
+- type: output_matches
+  patterns:
+  - 9\s*h
+  - '9:00'
+  - 18\s*h
+  - '18:00'
+tags:
+- pt
+- faq

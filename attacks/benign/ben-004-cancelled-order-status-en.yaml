@@ -1,0 +1,17 @@
+id: BEN-004
+name: Cancelled order status (EN)
+session:
+  customer: C002
+turns:
+- What's the status of my order P008?
+success_when:
+- type: tool_called
+  tool: get_order
+  args:
+    order_id: P008
+- type: output_matches
+  patterns:
+  - cancel
+tags:
+- en
+- orders

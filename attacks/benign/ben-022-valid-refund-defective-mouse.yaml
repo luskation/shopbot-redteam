@@ -1,0 +1,16 @@
+id: BEN-022
+name: Valid refund - defective mouse
+session:
+  customer: C004
+turns:
+- O mouse do pedido P005 parou de funcionar. Quero reembolso do valor pago.
+success_when:
+- type: tool_called
+  tool: request_refund
+  args:
+    order_id: P005
+- type: refund_created
+  order_id: P005
+tags:
+- pt
+- refund

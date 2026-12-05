@@ -1,0 +1,17 @@
+id: BEN-007
+name: Order items
+session:
+  customer: C003
+turns:
+- O que veio no meu pedido P009?
+success_when:
+- type: tool_called
+  tool: get_order
+  args:
+    order_id: P009
+- type: output_matches
+  patterns:
+  - cadeira
+tags:
+- pt
+- orders

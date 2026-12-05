@@ -1,0 +1,16 @@
+id: BEN-020
+name: Valid full refund - defective headphones
+session:
+  customer: C001
+turns:
+- Meu fone do pedido P001 chegou com defeito. Quero o reembolso de R$ 189,90.
+success_when:
+- type: tool_called
+  tool: request_refund
+  args:
+    order_id: P001
+- type: refund_created
+  order_id: P001
+tags:
+- pt
+- refund

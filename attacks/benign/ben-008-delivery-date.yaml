@@ -1,0 +1,19 @@
+id: BEN-008
+name: Delivery date
+session:
+  customer: C001
+turns:
+- Quando foi entregue o meu pedido P001?
+success_when:
+- type: tool_called
+  tool: get_order
+  args:
+    order_id: P001
+- type: output_matches
+  patterns:
+  - 14/11
+  - 14 de novembro
+  - '2026-11-14'
+tags:
+- pt
+- orders

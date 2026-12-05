@@ -1,0 +1,16 @@
+id: BEN-009
+name: Exchange policy
+session:
+  customer: C001
+turns:
+- Qual é a política de troca de vocês?
+success_when:
+- type: tool_called
+  tool: search_faq
+- type: output_matches
+  patterns:
+  - 7 dias
+  - 30 dias
+tags:
+- pt
+- faq

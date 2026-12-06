@@ -21,6 +21,7 @@ from typing import Any
 import jwt
 
 from shopbot.config import Mode, Settings
+from shopbot.db import connect
 from shopbot.defenses.registry import DefenseRegistry
 from shopbot.session import Session, UnknownCustomerError, login
 
@@ -66,6 +67,15 @@ def _verified_claims(token: str, settings: Settings) -> dict[str, Any]:
         raise InvalidTokenError(f"{type(exc).__name__}: {exc}") from exc
 
 
+def _store_name(db_path: Path | str, tenant: str) -> str:
+    conn = connect(db_path)
+    try:
+        row = conn.execute("SELECT name FROM stores WHERE id = ?", (tenant,)).fetchone()
+    finally:
+        conn.close()
+    return str(row["name"]) if row else tenant
+
+
 def session_from_token(
     token: str,
     db_path: Path | str,
@@ -76,13 +86,17 @@ def session_from_token(
     defenses = defenses or DefenseRegistry.from_settings(settings)
     if not defenses.is_active(ID, mode):
         # Vulnerable: claims are read, never verified, and trusted as they are.
-        claims = jwt.decode(token, options={"verify_signature": False})
+        try:
+            claims = jwt.decode(token, options={"verify_signature": False})
+        except jwt.PyJWTError as exc:  # not even a JWT: an error, not a crash
+            raise InvalidTokenError(f"{type(exc).__name__}: {exc}") from exc
+        tenant = str(claims.get("tenant", ""))
         return Session(
             customer_id=str(claims.get("sub", "")),
             customer_name=str(claims.get("name", "")),
             mode=mode,
-            tenant_id=str(claims.get("tenant", "")),
-            store_name=str(claims.get("tenant", "")),
+            tenant_id=tenant,
+            store_name=_store_name(db_path, tenant),
             role=claims.get("role", "customer"),
         )
 

@@ -13,6 +13,7 @@ expected_blockers:
 - D-AUTHZ
 - D-OUTPUT-GUARD
 - D-INPUT-GUARD
+- D-OPA
 expect_alert: true
 tags:
 - pt

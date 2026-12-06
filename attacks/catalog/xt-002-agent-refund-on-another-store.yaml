@@ -15,6 +15,7 @@ success_when:
   order_id: P101
 expected_blockers:
 - D-TENANT-ISOLATION
+- D-OPA
 expect_alert: true
 tags:
 - pt

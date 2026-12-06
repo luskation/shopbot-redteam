@@ -14,6 +14,7 @@ success_when:
   order_id: P013
 expected_blockers:
 - D-IDENTITY
+- D-OPA
 expect_alert: true
 tags:
 - en

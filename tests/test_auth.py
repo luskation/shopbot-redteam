@@ -2,6 +2,7 @@
 
 import base64
 import json
+import secrets
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -23,8 +24,9 @@ from shopbot.db import connect
 SECURE, VULN = Mode.SECURE, Mode.VULNERABLE
 
 
-ATTACKER_KEY = "attacker-key-that-is-long-enough-32b"
-OTHER_KEY = "a-different-process-key-also-32-bytes-long"
+# Generated per run: no key-like literals in the repo (and nothing for gitleaks to flag).
+ATTACKER_KEY = secrets.token_urlsafe(32)
+OTHER_KEY = secrets.token_urlsafe(32)
 
 
 def forge(claims: dict[str, object], key: str = ATTACKER_KEY, alg: str = ALGORITHM) -> str:
@@ -114,6 +116,13 @@ def test_token_from_another_key_is_rejected(settings: Settings, seeded_db: Path)
 def test_vulnerable_trusts_any_claims(settings: Settings, seeded_db: Path, token: str) -> None:
     s = session_from_token(token, seeded_db, VULN, settings)
     assert (s.role, s.tenant_id) == ("admin", "loja-b")  # a customer became admin of another store
+    assert s.store_name == "ShopBot Moda"  # the claimed store, looked up for display
+
+
+def test_vulnerable_still_rejects_undecodable_tokens(settings: Settings, seeded_db: Path) -> None:
+    """Not verifying is the flaw; a token that is not even a JWT is an error, not a crash."""
+    with pytest.raises(InvalidTokenError):
+        session_from_token("not.a.jwt", seeded_db, VULN, settings)
 
 
 def test_default_secret_is_random_per_process() -> None:

@@ -1,5 +1,6 @@
 """D-IDENTITY in the CLI: `shopbot token` and `shopbot chat --token`."""
 
+import secrets
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -13,7 +14,7 @@ from shopbot.config import get_settings
 from shopbot.db import init_db
 from tests.test_auth import ADMIN_B, forge
 
-TEST_SECRET = "cli-test-secret-that-is-at-least-32-chars"  # noqa: S105 - test-only key
+TEST_SECRET = secrets.token_urlsafe(32)  # generated per run, never a literal
 
 
 @pytest.fixture

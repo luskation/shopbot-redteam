@@ -1,8 +1,11 @@
 .DEFAULT_GOAL := help
-.PHONY: help install test lint format typecheck check seed ingest info chat-vulnerable chat-secure ui docker-build docker-seed docker-ingest docker-ui attack-plan attack report reproduce clean
+.PHONY: help install test lint format typecheck check seed ingest info chat-vulnerable chat-secure ui docker-build docker-seed docker-ingest docker-ui attack-plan attack report reproduce clean opa opa-stop policy-test
 
 CUSTOMER ?= C001
 RUNS ?= 5
+# Same pinned OPA as docker-compose.yml and CI.
+OPA_IMAGE ?= openpolicyagent/opa:1.23.0-static
+OPA = docker run --rm -v $(CURDIR)/policies:/policies:ro $(OPA_IMAGE)
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -25,7 +28,19 @@ format: ## Auto-format and fix lint issues
 typecheck: ## Type-check with mypy
 	uv run mypy
 
-check: lint typecheck test ## Run everything CI runs
+check: lint typecheck test policy-test ## Run everything CI runs
+
+policy-test: ## Format check, strict compile and tests (100% coverage) of the Rego policies
+	$(OPA) fmt --list --fail /policies
+	$(OPA) check --strict /policies
+	$(OPA) test /policies --coverage --threshold 100 >/dev/null
+	$(OPA) test /policies
+
+opa: ## Start the OPA policy server (D-OPA) on localhost:8181
+	docker compose up -d opa
+
+opa-stop: ## Stop the OPA policy server
+	docker compose stop opa
 
 seed: ## Recreate the SQLite database with fictitious data
 	uv run shopbot seed --yes
@@ -58,6 +73,7 @@ reproduce: ## From scratch: fresh DB + KB -> attack (RUNS=5) -> report. Rerun to
 	rm -rf data/shopbot.db data/chroma
 	uv run shopbot seed --yes
 	uv run shopbot ingest
+	$(MAKE) opa
 	uv run shopbot attack --mode both --runs $(RUNS)
 	uv run shopbot report
 

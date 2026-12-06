@@ -57,6 +57,7 @@ Detalhes: [`docs/threat-model.md`](docs/threat-model.md) (fronteiras de confian�
 | `D-LIMITS` | Recursos | LLM06 | Iterações, tool calls, tokens por turno, teto de saída, rate limit por sessão |
 | `D-AUDIT` | Detecção | todos | Log JSON de cada mensagem, tool call, bloqueio e alerta |
 | `D-TENANT-ISOLATION` (v2) | Dados/RAG | LLM02, LLM09 | Loja da sessão aplicada **dentro** do SQL e da query vetorial; atendente não cruza para outra loja |
+| `D-OPA` (v2) | Tools | LLM02, LLM03 | Decisões de acesso em políticas Rego versionadas e testadas (100% de cobertura), consultadas antes de cada tool; falha fechada. Camada **adicional** às checagens em Python ([ADR 0001](docs/adr/0001-autorizacao-em-duas-camadas-com-opa.md)) |
 | `D-IDENTITY` (v2) | Identidade | LLM01, LLM03 | Sessão só a partir de JWT verificado; RBAC por papel na execução da tool; step-up com OTP **fora do LLM** para ações sensíveis |
 
 Todas ficam em [`config/defenses.yaml`](config/defenses.yaml) e podem ser desligadas uma a uma (ablação).
@@ -103,7 +104,10 @@ cp .env.example .env         # preencha GEMINI_API_KEY e GEMINI_MODEL
 uv run shopbot info          # configuração ativa (nunca imprime a chave)
 uv run shopbot seed --yes    # banco SQLite com dados fictícios
 uv run shopbot ingest        # indexa a base de conhecimento
+make opa                     # sobe o OPA (decisor de políticas do D-OPA) em localhost:8181
 ```
+
+No modo `secure`, sem o OPA no ar, toda tool call é negada: é a falha fechada do `D-OPA`. A suíte de ataques confere isso antes de gastar cota. Para rodar sem ele, use `--disable D-OPA`.
 
 **Conversar com o agente:**
 
@@ -176,7 +180,7 @@ O pip-audit encontrou 4 CVEs sem correção no ChromaDB. Todas afetam o **modo s
 ## Roadmap
 
 - **v1 — Núcleo seguro** (este estado): agente, tools, RAG, 12 defesas, suíte, relatório, CI, UI.
-- **v2 — Defesa em profundidade** (em andamento): ✅ multi-tenant com `D-TENANT-ISOLATION`; ✅ JWT, RBAC e step-up com `D-IDENTITY`; a seguir: dual-LLM, OPA, sanitização de links, alertas e OpenTelemetry, supply chain endurecida.
+- **v2 — Defesa em profundidade** (em andamento): ✅ multi-tenant com `D-TENANT-ISOLATION`; ✅ JWT, RBAC e step-up com `D-IDENTITY`; ✅ políticas de acesso em OPA com `D-OPA`; a seguir: dual-LLM, sanitização de links, alertas e OpenTelemetry, supply chain endurecida.
 - **v3 — Público:** red team adaptativo, benchmark externo, comparação entre modelos, CTF público.
 
 ## Segurança

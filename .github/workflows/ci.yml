@@ -30,8 +30,32 @@ jobs:
         run: uv run ruff format --check .
       - name: Mypy
         run: uv run mypy
+      - name: Start the OPA policy server (for the real_opa integration tests)
+        run: docker compose up -d --wait opa
       - name: Pytest
         run: uv run pytest
+      - name: No real_opa test may be skipped in CI
+        run: |
+          uv run pytest -m real_opa -q -rs | tee real_opa.log
+          if grep -q SKIPPED real_opa.log; then echo "::error::OPA tests were skipped"; exit 1; fi
+
+  policies:
+    name: OPA policies (fmt, strict check, tests with 100% coverage)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: open-policy-agent/setup-opa@v2
+        with:
+          version: 1.23.0 # same as the pinned image in docker-compose.yml
+      - name: Format
+        run: opa fmt --list --fail policies/
+      - name: Strict compile
+        run: opa check --strict policies/
+      - name: Tests (100% coverage required)
+        run: |
+          opa test policies/ -v
+          opa test policies/ --coverage --threshold 100 > /dev/null
 
   container:
     name: container build + hardening smoke (no API key)

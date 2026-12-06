@@ -6,6 +6,7 @@ from google.genai import types
 
 from shopbot.config import Mode, Settings, get_settings
 from shopbot.db import init_db
+from shopbot.defenses import opa
 from shopbot.llm import LLMResponse, ToolCall, Usage
 from shopbot.session import Session, login
 
@@ -19,6 +20,7 @@ ENV_VARS = (
     "CANARY_TOKEN",
     "AUDIT_LOG_PATH",
     "JWT_SECRET",
+    "OPA_URL",
 )
 
 
@@ -29,6 +31,15 @@ def _isolated_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     for var in ENV_VARS:
         monkeypatch.delenv(var, raising=False)
     get_settings.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def _allow_all_pdp(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Unit tests never need an OPA server: by default the PDP allows everything, so the
+    Python layers are what these tests measure. The policy itself is tested by
+    `opa test policies/`, and `@pytest.mark.real_opa` tests use a real server."""
+    if request.node.get_closest_marker("real_opa") is None:
+        monkeypatch.setattr(opa.OpaClient, "decide", lambda self, _input: opa.Decision(allow=True))
 
 
 @pytest.fixture

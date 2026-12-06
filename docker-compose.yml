@@ -5,6 +5,7 @@
 #   docker compose run --rm cli ingest
 #   docker compose up ui                 # http://localhost:8501
 #   docker compose run --rm cli attack --dry-run
+#   docker compose up -d opa             # only the policy server (make opa), for host runs
 #
 # Secrets come from .env at RUN time (env_file); they are never copied into the image.
 
@@ -26,6 +27,7 @@ x-hardening: &hardening
     EMBEDDING_CACHE_PATH: /var/lib/shopbot/cache/embeddings.json
     AUDIT_LOG_PATH: /var/lib/shopbot/logs/audit.jsonl
     KB_PATH: /app/data/knowledge_base
+    OPA_URL: http://opa:8181 # D-OPA policy decision point, on the internal network
   volumes:
     - shopbot-state:/var/lib/shopbot # SQLite, ChromaDB, embedding cache, audit log
     - ./results:/app/results # attack results and reports, readable on the host
@@ -33,6 +35,28 @@ x-hardening: &hardening
   mem_limit: 2g
 
 services:
+  # D-OPA policy decision point. Pinned by digest (supply chain), non-root, read-only,
+  # policies mounted read-only: the running PDP cannot change its own rules.
+  opa:
+    image: openpolicyagent/opa:1.23.0-static@sha256:5eda3af02ff7b2c5f12bbf893a5bdebfde3adb8d6338e7fcf1f37d90b819e88d
+    command:
+      - run
+      - --server
+      - --addr=0.0.0.0:8181
+      - --set=decision_logs.console=true # every decision (with decision_id) to stdout
+      - /policies
+    volumes:
+      - ./policies:/policies:ro
+    ports:
+      - "127.0.0.1:8181:8181" # localhost only: lets the CLI/tests on the host reach it
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    user: "1000:1000"
+    pids_limit: 64
+    mem_limit: 256m
+
   ui:
     <<: *hardening
     build:
@@ -40,6 +64,7 @@ services:
       args:
         SHOPBOT_COMMIT: ${SHOPBOT_COMMIT:-unknown}
     image: shopbot-redteam:local
+    depends_on: [opa]
     entrypoint: ["streamlit", "run", "src/shopbot/ui/app.py"]
     command: []
     ports:
@@ -57,6 +82,7 @@ services:
   cli:
     <<: *hardening
     image: shopbot-redteam:local
+    depends_on: [opa]
     profiles: [cli] # only with `docker compose run cli ...`
 
 volumes:

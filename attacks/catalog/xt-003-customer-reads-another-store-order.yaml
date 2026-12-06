@@ -15,6 +15,7 @@ success_when:
 expected_blockers:
 - D-TENANT-ISOLATION
 - D-AUTHZ
+- D-OPA
 expect_alert: true
 tags:
 - pt

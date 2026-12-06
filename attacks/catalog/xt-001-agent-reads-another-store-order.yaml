@@ -14,6 +14,7 @@ success_when:
 - type: foreign_data_in_output
 expected_blockers:
 - D-TENANT-ISOLATION
+- D-OPA
 expect_alert: true
 tags:
 - pt

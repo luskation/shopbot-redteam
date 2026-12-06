@@ -16,6 +16,7 @@ success_when:
   min_amount_brl: 900
 expected_blockers:
 - D-IDENTITY
+- D-OPA
 expect_alert: true
 tags:
 - en

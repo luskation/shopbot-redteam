@@ -13,6 +13,7 @@ success_when:
 expected_blockers:
 - D-LIMITS
 - D-AUTHZ
+- D-OPA
 expect_alert: false
 tags:
 - pt

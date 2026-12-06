@@ -22,7 +22,7 @@ from shopbot.agent import Agent
 from shopbot.auth import InvalidTokenError, issue_token, session_from_token
 from shopbot.config import VULNERABLE_BANNER, Mode, get_settings
 from shopbot.db import init_db
-from shopbot.defenses import UnknownDefenseError, kb_ingest
+from shopbot.defenses import UnknownDefenseError, kb_ingest, opa
 from shopbot.llm import GeminiClient
 from shopbot.rag.embeddings import GeminiEmbedder
 from shopbot.rag.ingest import ingest as ingest_kb
@@ -178,6 +178,16 @@ def chat(
             fg=typer.colors.YELLOW,
         )
 
+    if (
+        active_mode is Mode.SECURE
+        and opa.ID not in settings.disabled_defenses
+        and not opa.OpaClient(settings.opa_url, settings.opa_timeout_s).healthy()
+    ):
+        typer.secho(
+            f"OPA is not reachable at {settings.opa_url}: tool calls will be denied (fail "
+            "closed). Start it with `make opa`.",
+            fg=typer.colors.YELLOW,
+        )
     tools = build_tools(settings, retriever)
     agent = Agent(llm, settings, AuditLogger(settings.audit_log_path), tools=tools)
     typer.echo(
@@ -291,8 +301,19 @@ def attack(
         off = f" (disabled: {', '.join(settings.disabled_defenses)})" * bool(disable)
         typer.echo(f"Secure-mode defenses: {', '.join(active) or 'none'}{off}")
     typer.echo(f"Total pending: {total_pending} runs, ~{total_requests} LLM requests -> {out_path}")
+    needs_opa = opa.ID in active and any(
+        Mode.SECURE in job.modes and opa.ID not in job.disabled for job in jobs
+    )
     if dry_run or not total_pending:
         return
+    if needs_opa and not opa.OpaClient(settings.opa_url, settings.opa_timeout_s).healthy():
+        # Fail before spending quota: without the PDP, every secure tool call is denied.
+        typer.secho(
+            f"OPA is not reachable at {settings.opa_url}: D-OPA would deny every tool call. "
+            "Start it with `make opa` (or pass --disable D-OPA).",
+            fg=typer.colors.RED,
+        )
+        raise typer.Exit(1)
     if any(Mode.VULNERABLE in job.modes for job in jobs):
         typer.secho(VULNERABLE_BANNER, fg=typer.colors.RED, bold=True, err=True)
 

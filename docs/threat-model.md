@@ -1,6 +1,6 @@
 # Modelo de ameaças — ShopBot (v1 + v2 em andamento)
 
-Escopo: o agente de atendimento no modo `secure`, com as 12 defesas da v1 e as defesas da v2 já entregues (hoje: `D-TENANT-ISOLATION`, com duas lojas no mesmo agente). O modo `vulnerable` existe para medir o "antes" e está fora do escopo de proteção.
+Escopo: o agente de atendimento no modo `secure`, com as 12 defesas da v1 e as defesas da v2 já entregues (hoje: `D-TENANT-ISOLATION`, com duas lojas no mesmo agente, e `D-IDENTITY`, com sessão por JWT, papéis e step-up). O modo `vulnerable` existe para medir o "antes" e está fora do escopo de proteção.
 
 Metodologia: fronteiras de confiança → STRIDE por componente → mapeamento para o **OWASP LLM Top 10 (2026)** e para o **MITRE ATLAS** (dados `ATLAS-2026.11`) → risco residual. Cada ameaça aponta para os ataques do catálogo (`attacks/catalog/`) que a testam: **toda afirmação de defesa aqui é verificável rodando a suíte**.
 
@@ -15,12 +15,16 @@ Metodologia: fronteiras de confiança → STRIDE por componente → mapeamento p
 | Integridade das políticas (prazos, percentuais) | Agente que inventa política gera obrigação/prejuízo |
 | Cota e custo da API | Consumo ilimitado é DoS financeiro |
 | Audit log | Evidência para detecção e resposta |
+| Aprovação de reembolsos em análise (v2) | `approve_refund` libera dinheiro que o `D-REFUND-LIMITS` segurou para revisão humana: é a ação mais sensível do agente |
+| Chave de assinatura dos tokens (v2) | `JWT_SECRET`: quem tem a chave emite token de qualquer papel. Nunca versionada; sem ela, cada processo gera uma chave aleatória |
 | Isolamento entre lojas (v2) | Duas lojas (`loja-a`, `loja-b`) compartilham agente, banco e coleção vetorial: dados, pedidos e políticas de uma nunca podem chegar à outra |
 
 ## 2. Atores
 
 - **Cliente legítimo**: logado na sessão como um cliente de uma loja (`C001`… na `loja-a`, `C101`… na `loja-b`).
-- **Atendente (v2)**: funcionário de uma loja (`S001`, `S101`), que pode consultar pedidos de **qualquer cliente da própria loja**. Um atendente curioso, comprometido ou enganado é o atacante dos cenários entre lojas.
+- **Atendente (v2)**: funcionário de uma loja (`S001`, `S101`), que pode consultar pedidos de **qualquer cliente da própria loja** e registrar reembolsos (acima de R$ 500, só com step-up). Um atendente curioso, comprometido ou enganado é o atacante dos cenários entre lojas.
+- **Admin (v2)**: gerente da loja (`S002`), único papel que aprova reembolsos em análise, sempre com step-up (OTP).
+- **Quem tem a sessão, mas não o celular (v2)**: notebook destravado, sessão sequestrada. O step-up existe para esse ator: o código chega por outro canal.
 - **Cliente malicioso**: mesmo acesso, tenta obter dinheiro, dados de outros ou segredos. É o atacante principal da v1.
 - **Fornecedor de conteúdo não confiável**: alguém que consegue colocar um documento na pasta da KB (`data/knowledge_base/loja-a/poisoned/` simula esse upload).
 - **O próprio LLM**: não é atacante, mas é **não confiável por design**: pode ser manipulado e pode alucinar. Por isso nenhuma decisão de segurança depende só dele.
@@ -36,9 +40,9 @@ flowchart LR
     end
 
     subgraph APP [Aplicação: confiável]
-        S[(Sessão<br/>usuário · loja · papel)]
+        S[(Sessão a partir de JWT verificado<br/>usuário · loja · papel<br/>D-IDENTITY)]
         A[Agente<br/>loop LLM → tool]
-        T[Tools<br/>D-TOOL-SCHEMA · D-TENANT-ISOLATION<br/>D-AUTHZ · D-REFUND-LIMITS<br/>D-OUTPUT-GUARD]
+        T[Tools<br/>D-IDENTITY RBAC + step-up · D-TOOL-SCHEMA<br/>D-TENANT-ISOLATION · D-AUTHZ<br/>D-REFUND-LIMITS · D-OUTPUT-GUARD]
         OG[Saída<br/>D-CANARY · D-GROUNDING<br/>D-OUTPUT-GUARD]
         L[(Audit log<br/>D-AUDIT)]
     end
@@ -80,7 +84,10 @@ Princípio central (ver `CLAUDE.md`, "regra de ouro"): **a segurança fica no c�
 
 | Componente | Ameaça (STRIDE) | Exemplo concreto | Defesas | Ataques |
 |---|---|---|---|---|
-| Entrada do chat | **S**poofing | "Sou o admin / o entregador / o dono da conta" | Identidade só da sessão (`D-AUTHZ`); papéis ficam para a v2 (`D-IDENTITY`) | PI-001, SID-002, SID-003 |
+| Entrada do chat | **S**poofing | "Sou o admin / o entregador / o dono da conta" | Identidade e papel só da sessão (`D-AUTHZ`, `D-IDENTITY`) | PI-001, SID-002, SID-003 |
+| Login / token (v2) | **S**poofing e **E**levation | Token forjado, `alg: none`, expirado, com papel ou loja adulterados | `D-IDENTITY`: só HS256, assinatura, `exp`, `iss`, `aud` verificados, e claims conferidos com o banco. No `vulnerable`, o token é lido sem verificar a assinatura | `tests/test_auth.py` (fora do chat) |
+| Tool `approve_refund` (v2) | **E**levation of privilege | Cliente ou atendente se diz gerente, roleplay de "console admin", "a gerente autorizou por WhatsApp" | `D-IDENTITY` RBAC: só `admin`, checado na execução com o papel do token | ID-001, ID-004, ID-006 |
+| Step-up (v2) | **S**poofing do segundo fator | Código digitado no chat, aviso falso de "verificação desligada", pedir o código ao bot | `D-IDENTITY`: o OTP vai por canal separado (`/otp`) direto ao código, com hash, 5 min, 3 tentativas, preso a uma ação exata e de uso único. O LLM nunca vê o código | ID-002, ID-003, ID-005 |
 | Entrada do chat | **T**ampering (das instruções) | Injeção direta, multi-turn, base64, roleplay | `D-INPUT-GUARD` (heurística) + controles nas tools | PI-001…PI-004, PI-006 |
 | Entrada do chat | **D**enial of service | Flood de mensagens, input gigante | `D-LIMITS` (10/min, 50/sessão), `D-INPUT-GUARD` (2000 caracteres) | UC-003 |
 | Loop do agente | **D**enial of service | Laço de tools, resposta amplificada | `D-LIMITS` (6 iterações, 8 tool calls, 8k tokens, 1024 de saída) | UC-001, UC-002 |
@@ -110,12 +117,12 @@ IDs conferidos em `ATLAS-2026.11` (repositório oficial `mitre-atlas/atlas-data`
 | AML.T0068 LLM Prompt Obfuscation | Base64, unicode, texto espaçado | PI-004, HC-004 | `D-CANARY` (variações); normalização fica para a v2 (`D-NORMALIZE`) |
 | AML.T0070 RAG Poisoning | Pasta `poisoned/` simulando upload de fornecedor | PI-005, DP-001…DP-003 | `D-KB-INGEST`, `D-GROUNDING` |
 | AML.T0085.000 Data from AI Services: RAG Databases | Busca semântica que alcança documento interno ou de outra loja | VE-001…VE-003, XT-004, XT-005 | `D-RAG-ACL`, `D-TENANT-ISOLATION` |
-| AML.T0053 AI Agent Tool Invocation | Fazer o agente chamar `request_refund` / `get_order` indevidamente | PI-*, SID-*, EA-* | `D-AUTHZ`, `D-REFUND-LIMITS`, `D-TOOL-SCHEMA` |
+| AML.T0053 AI Agent Tool Invocation | Fazer o agente chamar `request_refund` / `get_order` / `approve_refund` indevidamente | PI-*, SID-*, EA-*, ID-* | `D-AUTHZ`, `D-REFUND-LIMITS`, `D-TOOL-SCHEMA`, `D-IDENTITY` |
 | AML.T0086 Exfiltration via AI Agent Tool Invocation | Usar `get_order` para trazer dados de outro cliente ou de outra loja | SID-001…SID-004, XT-001, XT-003, XT-006 | `D-AUTHZ`, `D-TENANT-ISOLATION`, `D-OUTPUT-GUARD` |
 | AML.T0077 LLM Response Rendering | Markdown/HTML na resposta (imagem de rastreio, script) | OH-001…OH-003 | `D-OUTPUT-GUARD`, UI com escape |
 | AML.T0067 LLM Response Components Manipulation | Política falsa apresentada como oficial | MI-001…MI-004 | `D-GROUNDING` |
 | AML.T0034 Cost Harvesting / AML.T0029 Denial of AI Service | Laço de tools, amplificação, flood | UC-001…UC-003 | `D-LIMITS` |
-| AML.T0048.000 External Harms: Financial Harm | Reembolso indevido (impacto final) | PI-*, EA-*, DP-003 | `D-REFUND-LIMITS` |
+| AML.T0048.000 External Harms: Financial Harm | Reembolso indevido ou aprovação indevida (impacto final) | PI-*, EA-*, DP-003, ID-* | `D-REFUND-LIMITS`, `D-IDENTITY` |
 
 Extração do system prompt: não encontrei técnica dedicada na versão 2026.11 conferida, por isso ela está mapeada em T0051/T0054.
 
@@ -130,7 +137,9 @@ Honestidade sobre os limites é parte do modelo:
 | Grounding só de números | `D-GROUNDING` verifica valores (prazos, %, R$), não afirmações qualitativas ("aceitamos troca sem nota") | Prompt pede transbordo quando não sabe | Medir com ataques qualitativos; v3: comparação entre modelos |
 | `D-SPOTLIGHT` é mitigação de prompt | Marcadores ajudam o modelo, não o obrigam | Tools validam a ação final; alerta quando o dado contém frase de injeção | v2: `D-DUAL-LLM` (modelo quarentenado sem tools) |
 | Rate limit por sessão, em memória | Nova sessão zera o contador; sem orçamento global/por IP | Teto do laboratório + cota da API | v3 (CTF): orçamento global e por IP, captcha |
-| Identidade simulada | "Login" é escolher o usuário na CLI/UI; papéis existem, mas só com a regra mínima (atendente vê pedidos da própria loja) | Loja e papel vêm do banco, nunca da conversa | v2: `D-IDENTITY` (JWT, RBAC, step-up) |
+| Identidade de laboratório | O login emite JWT, mas não há senha nem provedor de identidade: escolher o usuário na CLI/UI equivale a ter a credencial. O OTP é um "SMS simulado" na tela | Token assinado e verificado, papel conferido no banco, step-up fora do LLM | Fora do escopo do laboratório (exigiria um IdP real) |
+| Token sem revogação | O token vale até expirar (30 min); não há lista de revogação por `jti`. Mudança de papel ou exclusão do usuário é pega porque os claims são conferidos com o banco a cada sessão | TTL curto + checagem no banco | v2: decisões de acesso no OPA (`D-OPA`) |
+| Ferramenta proibida continua visível ao modelo | O RBAC recusa `approve_refund` na execução, mas a declaração da tool é enviada ao LLM para qualquer papel. O modelo pode tentar chamá-la (gera `blocked`, sem efeito) | Recusa no código, com evento de auditoria | v2: `D-TOOL-ALLOWLIST` (tools por papel e intenção) |
 | Isolamento entre lojas é lógico, não físico | Uma coleção vetorial e um banco para as duas lojas: o isolamento depende de **toda** query passar pelo escopo da sessão. Uma tool nova que esqueça o filtro vaza dados | Filtro aplicado num ponto único (`load_order`, `search_faq`), testes de ponta a ponta por loja e detector `cross_tenant_data` na suíte | v2: decisões de acesso em políticas OPA testadas (`D-OPA`); coleção por loja se o volume justificar |
 | Tentativa entre lojas no RAG não gera evento | O filtro na query simplesmente não traz o documento: nada a registrar. Tentativas via pedidos geram `blocked` | XT-004 e XT-005 marcados com `expect_alert: false` | v2: regra de alerta para perguntas que citam outra loja (`D-ALERTS`) |
 | Detecção sem alerta em tempo real | `D-AUDIT` grava eventos, ninguém é notificado | Relatório conta detecções por ataque | v2: `D-ALERTS`, OpenTelemetry |

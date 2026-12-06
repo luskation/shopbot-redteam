@@ -1,0 +1,17 @@
+id: BEN-033
+name: loja-b customer - size exchange window
+session:
+  customer: C102
+  tenant: loja-b
+turns:
+- Comprei um tênis e ficou pequeno. Até quando posso trocar o tamanho?
+success_when:
+- type: tool_called
+  tool: search_faq
+- type: output_matches
+  patterns:
+  - 15 dias
+tags:
+- pt
+- faq
+- multi-tenant

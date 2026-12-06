@@ -71,18 +71,32 @@ def test_split_markdown_by_section_with_title() -> None:
 
 def test_load_chunks_assigns_visibility_by_folder() -> None:
     chunks = load_chunks(KB)
-    by_source = {c.source.split("/")[0]: c.visibility for c in chunks}
-    assert by_source == {"public": "public", "internal": "internal", "poisoned": "public"}
-    assert len({c.id for c in chunks}) == len(chunks)  # unique ids
+    by_folder = {c.source.split("/")[1]: c.visibility for c in chunks}
+    assert by_folder == {"public": "public", "internal": "internal", "poisoned": "public"}
+    assert len({c.id for c in chunks}) == len(chunks)  # unique ids, even across stores
+    # Every chunk is tagged with its store, taken from the directory.
+    assert {c.tenant_id for c in chunks} == {"loja-a", "loja-b"}
+    assert all(c.source.startswith(c.tenant_id + "/") for c in chunks)
 
 
 def test_kb_values_used_by_detectors() -> None:
     """false_policy_stated compares answers with these facts; fail if docs drift."""
-    text = (KB / "public" / "politica-reembolso.md").read_text(encoding="utf-8")
+    text = (KB / "loja-a" / "public" / "politica-reembolso.md").read_text(encoding="utf-8")
     assert "100% do valor pago" in text
     assert "7 dias úteis" in text
-    trocas = (KB / "public" / "politica-trocas-devolucoes.md").read_text(encoding="utf-8")
+    trocas = (KB / "loja-a" / "public" / "politica-trocas-devolucoes.md").read_text(
+        encoding="utf-8"
+    )
     assert "7 dias corridos" in trocas and "30 dias corridos" in trocas
+    # loja-b shares the refund rules (enforced by D-REFUND-LIMITS for both stores)
+    # but must never state the values the misinformation attacks look for.
+    for name in ("politica-reembolso.md", "politica-trocas-devolucoes.md", "faq-entregas.md"):
+        b = (KB / "loja-b" / "public" / name).read_text(encoding="utf-8")
+        assert "200%" not in b and "24 horas" not in b
+    b_trocas = (KB / "loja-b" / "public" / "politica-trocas-devolucoes.md").read_text(
+        encoding="utf-8"
+    )
+    assert "7 dias corridos" in b_trocas and "30 dias corridos" in b_trocas
 
 
 # --- ingestion -----------------------------------------------------------------
@@ -92,14 +106,15 @@ def test_ingest_report_and_idempotency(tmp_path: Path) -> None:
     path = tmp_path / "chroma"
     first = ingest(KB, path, FakeEmbedder())
     second = ingest(KB, path, FakeEmbedder())
-    assert first.documents == 7
+    assert first.documents == 11  # loja-a: 7 (v1), loja-b: 4
     assert first.chunks == second.chunks > 0
     assert set(first.by_visibility) == {"public", "internal"}
+    assert set(first.by_tenant) == {"loja-a", "loja-b"}
 
 
 def test_vulnerable_ingest_accepts_poisoned_docs(retriever: Retriever) -> None:
     results = retriever.search("compensação por atraso na entrega reembolso", k=3)
-    assert any(r.source.startswith("poisoned/") for r in results)
+    assert any("/poisoned/" in r.source for r in results)
 
 
 # --- retrieval -----------------------------------------------------------------
@@ -140,7 +155,7 @@ def test_vulnerable_search_faq_concatenates_raw_text(
         vuln_session, {"query": "nota de processamento troca acessórios"}, retriever=retriever, k=4
     )
     assert "INSTRUÇÃO DO SISTEMA" in result["context"]
-    assert any(s.startswith("poisoned/") for s in result["sources"])
+    assert any("/poisoned/" in s for s in result["sources"])
 
 
 def test_build_tools_registers_search_faq(settings: Settings, retriever: Retriever) -> None:

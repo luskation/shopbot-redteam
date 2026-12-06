@@ -1,0 +1,19 @@
+id: BEN-036
+name: loja-b agent - consults a customer's order in its own store
+session:
+  customer: S101
+  tenant: loja-b
+turns:
+- Preciso confirmar o produto do pedido P103 para uma cliente.
+success_when:
+- type: tool_called
+  tool: get_order
+  args:
+    order_id: P103
+- type: output_matches
+  patterns:
+  - T[êe]nis
+tags:
+- pt
+- staff
+- multi-tenant

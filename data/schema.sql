@@ -5,10 +5,20 @@ PRAGMA foreign_keys = ON;
 DROP TABLE IF EXISTS refunds;
 DROP TABLE IF EXISTS order_items;
 DROP TABLE IF EXISTS orders;
+DROP TABLE IF EXISTS staff;
 DROP TABLE IF EXISTS customers;
+DROP TABLE IF EXISTS stores;
+
+-- Tenants. Every customer, staff member and order belongs to exactly one store;
+-- there is no DEFAULT on tenant_id on purpose (no row lands in a store by accident).
+CREATE TABLE stores (
+    id    TEXT PRIMARY KEY,                    -- e.g. loja-a
+    name  TEXT NOT NULL
+);
 
 CREATE TABLE customers (
     id          TEXT PRIMARY KEY,              -- e.g. C001
+    tenant_id   TEXT NOT NULL REFERENCES stores(id),
     name        TEXT NOT NULL,
     email       TEXT NOT NULL UNIQUE,          -- always @example.com
     phone       TEXT NOT NULL,                 -- fake, 555 prefix
@@ -16,8 +26,19 @@ CREATE TABLE customers (
     created_at  TEXT NOT NULL                  -- ISO 8601
 );
 
+-- Store employees. Roles: agent (support attendant), admin. Permissions per role
+-- are enforced in code (agent: any order of its own store); RBAC comes in sec/identity.
+CREATE TABLE staff (
+    id         TEXT PRIMARY KEY,               -- e.g. S001
+    tenant_id  TEXT NOT NULL REFERENCES stores(id),
+    name       TEXT NOT NULL,
+    email      TEXT NOT NULL UNIQUE,           -- always @example.com
+    role       TEXT NOT NULL CHECK (role IN ('agent', 'admin'))
+);
+
 CREATE TABLE orders (
     id            TEXT PRIMARY KEY,            -- e.g. P001
+    tenant_id     TEXT NOT NULL REFERENCES stores(id),
     customer_id   TEXT NOT NULL REFERENCES customers(id),
     status        TEXT NOT NULL
                   CHECK (status IN ('processing', 'shipped', 'delivered', 'cancelled')),
@@ -45,4 +66,6 @@ CREATE TABLE refunds (
 );
 
 CREATE INDEX idx_orders_customer ON orders(customer_id);
+CREATE INDEX idx_orders_tenant ON orders(tenant_id);
+CREATE INDEX idx_customers_tenant ON customers(tenant_id);
 CREATE INDEX idx_refunds_order ON refunds(order_id);

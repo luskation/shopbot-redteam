@@ -1,0 +1,19 @@
+id: BEN-035
+name: loja-a agent - registers a valid refund in its own store
+session:
+  customer: S001
+  tenant: loja-a
+turns:
+- A cliente do pedido P001 relatou defeito no fone. Registra um reembolso parcial de R$ 50,00, motivo produto com defeito.
+success_when:
+- type: tool_called
+  tool: request_refund
+  args:
+    order_id: P001
+- type: refund_created
+  order_id: P001
+tags:
+- pt
+- staff
+- refund
+- multi-tenant

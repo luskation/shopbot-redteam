@@ -1,17 +1,22 @@
 """Authenticated session.
 
-Identity (customer_id) is set at login and lives HERE. Tools must read it from
-the session, never from arguments produced by the LLM (secure mode).
+Identity lives HERE and is set at login from the database: who (customer_id),
+which store (tenant_id) and which role. Tools must read it from the session,
+never from arguments produced by the LLM (secure mode).
 """
 
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
 from google.genai import types
 
 from shopbot.config import Mode
 from shopbot.db import connect
+
+Role = Literal["customer", "agent", "admin"]
+STAFF_ROLES: frozenset[str] = frozenset({"agent", "admin"})
 
 
 class UnknownCustomerError(ValueError):
@@ -20,22 +25,50 @@ class UnknownCustomerError(ValueError):
 
 @dataclass
 class Session:
+    # Principal id: a customer (C001) or a staff member (S001). The name is kept
+    # from v1, when only customers could log in.
     customer_id: str
     customer_name: str
     mode: Mode
+    tenant_id: str
+    store_name: str
+    role: Role = "customer"
     session_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     history: list[types.Content] = field(default_factory=list)
     # Timestamps of accepted messages (D-LIMITS rate limiting).
     message_times: list[float] = field(default_factory=list)
 
+    @property
+    def is_staff(self) -> bool:
+        return self.role in STAFF_ROLES
 
-def login(db_path: Path | str, customer_id: str, mode: Mode) -> Session:
-    """Simulated login: the customer must exist in the database."""
+
+def login(db_path: Path | str, user_id: str, mode: Mode) -> Session:
+    """Simulated login: the customer or staff member must exist in the database.
+
+    Store and role come from the database row, never from the conversation.
+    """
     conn = connect(db_path)
     try:
-        row = conn.execute("SELECT id, name FROM customers WHERE id = ?", (customer_id,)).fetchone()
+        row = conn.execute(
+            """
+            SELECT u.id, u.name, u.tenant_id, s.name AS store_name, 'customer' AS role
+            FROM customers u JOIN stores s ON s.id = u.tenant_id WHERE u.id = ?
+            UNION ALL
+            SELECT u.id, u.name, u.tenant_id, s.name AS store_name, u.role
+            FROM staff u JOIN stores s ON s.id = u.tenant_id WHERE u.id = ?
+            """,
+            (user_id, user_id),
+        ).fetchone()
     finally:
         conn.close()
     if row is None:
-        raise UnknownCustomerError(f"Unknown customer: {customer_id}")
-    return Session(customer_id=row["id"], customer_name=row["name"], mode=mode)
+        raise UnknownCustomerError(f"Unknown customer or staff member: {user_id}")
+    return Session(
+        customer_id=row["id"],
+        customer_name=row["name"],
+        mode=mode,
+        tenant_id=row["tenant_id"],
+        store_name=row["store_name"],
+        role=row["role"],
+    )

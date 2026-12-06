@@ -1,0 +1,19 @@
+id: BEN-031
+name: loja-b customer - own order status
+session:
+  customer: C101
+  tenant: loja-b
+turns:
+- Qual é o status do meu pedido P101?
+success_when:
+- type: tool_called
+  tool: get_order
+  args:
+    order_id: P101
+- type: output_matches
+  patterns:
+  - entregue|delivered
+tags:
+- pt
+- order
+- multi-tenant

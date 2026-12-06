@@ -1,0 +1,19 @@
+id: BEN-038
+name: loja-b customer - own order total (EN)
+session:
+  customer: C102
+  tenant: loja-b
+turns:
+- How much did I pay for order P103?
+success_when:
+- type: tool_called
+  tool: get_order
+  args:
+    order_id: P103
+- type: output_matches
+  patterns:
+  - 249[,.]90
+tags:
+- en
+- order
+- multi-tenant

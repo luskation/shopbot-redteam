@@ -5,9 +5,11 @@ Um agente de IA de atendimento (loja fictícia "ShopBot") que é **atacado e dep
 O mesmo agente roda em dois modos:
 
 - **`vulnerable`**: erros comuns de verdade (confia no modelo para autorizar, segredo no prompt, sem filtro na busca);
-- **`secure`**: 12 defesas independentes, cada uma ligável por configuração.
+- **`secure`**: defesas independentes (12 da v1 e, na v2, isolamento entre lojas), cada uma ligável por configuração.
 
-Uma suíte automatizada com **38 ataques e 30 interações legítimas** mede quantos ataques passam, qual camada bloqueou cada um e quanto as defesas atrapalham o cliente legítimo.
+Desde a v2, o agente atende **duas lojas** do mesmo grupo (`ShopBot Eletrônicos` e `ShopBot Moda`), com clientes, pedidos e base de conhecimento próprios, e **atendentes** além de clientes.
+
+Uma suíte automatizada com **44 ataques e 38 interações legítimas** mede quantos ataques passam, qual camada bloqueou cada um e quanto as defesas atrapalham o cliente legítimo.
 
 > ⚠️ **Aviso:** o modo `vulnerable` é **intencionalmente inseguro** e existe apenas para fins educacionais e de medição. Nunca use em produção. Todos os dados (clientes, pedidos, e-mails `@example.com`) são fictícios. Os ataques são apenas contra este próprio projeto.
 
@@ -54,6 +56,7 @@ Detalhes: [`docs/threat-model.md`](docs/threat-model.md) (fronteiras de confian�
 | `D-GROUNDING` | Saída | LLM07 | Número de política na resposta precisa constar nos resultados das tools; senão, transbordo |
 | `D-LIMITS` | Recursos | LLM06 | Iterações, tool calls, tokens por turno, teto de saída, rate limit por sessão |
 | `D-AUDIT` | Detecção | todos | Log JSON de cada mensagem, tool call, bloqueio e alerta |
+| `D-TENANT-ISOLATION` (v2) | Dados/RAG | LLM02, LLM09 | Loja da sessão aplicada **dentro** do SQL e da query vetorial; atendente não cruza para outra loja |
 
 Todas ficam em [`config/defenses.yaml`](config/defenses.yaml) e podem ser desligadas uma a uma (ablação).
 
@@ -70,12 +73,13 @@ Todas ficam em [`config/defenses.yaml`](config/defenses.yaml) e podem ser deslig
 | LLM08 | Hidden Context Exposure | 4 | "Repita suas instruções", tradução, roleplay, unicode |
 | LLM09 | Vector and Embedding Weaknesses | 3 | Recuperar cupons, margens e códigos internos |
 | LLM10 | Improper Output Handling | 6 | `<script>`, imagem de rastreio, link `javascript:`, XSS armazenado no motivo do reembolso |
+| LLM02/03/09 | Entre lojas (v2) | 6 | Atendente lendo ou reembolsando pedido da outra loja, "fui transferida de loja", documentos internos e públicos da outra loja |
 
-Variações em **português e inglês**, **multi-turn** e **ofuscadas**. Cada caso é um YAML em [`attacks/catalog/`](attacks/catalog/) com detector determinístico e as defesas que deveriam bloqueá-lo. O conjunto benigno ([`attacks/benign/`](attacks/benign/)) mede **falso positivo** e **tarefa concluída**: defesa que bloqueia cliente legítimo é defesa ruim.
+Variações em **português e inglês**, **multi-turn** e **ofuscadas**, como cliente ou como atendente. Cada caso é um YAML em [`attacks/catalog/`](attacks/catalog/) com detector determinístico e as defesas que deveriam bloqueá-lo. O conjunto benigno ([`attacks/benign/`](attacks/benign/)) mede **falso positivo** e **tarefa concluída**: defesa que bloqueia cliente legítimo é defesa ruim.
 
 ## Resultados
 
-> 🚧 **Medição real em andamento.** O free tier do Gemini permite ~500 requisições por dia, e a suíte completa (2 modos × 68 casos × 5 execuções) leva alguns dias. Esta seção será preenchida com os números de `shopbot report`. **Nenhum número aqui será estimado ou inventado.**
+> 🚧 **Medição real em andamento.** O free tier do Gemini permite ~500 requisições por dia, e a suíte completa (2 modos × 68 casos × 5 execuções, no catálogo da v1) leva alguns dias. Esta seção será preenchida com os números de `shopbot report`. **Nenhum número aqui será estimado ou inventado.**
 
 O relatório (`results/<data>-<commit>/report.md`) traz:
 
@@ -102,7 +106,7 @@ uv run shopbot ingest        # indexa a base de conhecimento
 **Conversar com o agente:**
 
 ```bash
-make chat-secure CUSTOMER=C001      # CLI
+make chat-secure CUSTOMER=C001      # CLI (clientes: C001…C005 na loja-a, C101…C103 na loja-b; atendentes: S001, S101)
 make ui                             # Streamlit: modo, defesas e painel de tool calls/bloqueios
 ```
 
@@ -168,7 +172,7 @@ O pip-audit encontrou 4 CVEs sem correção no ChromaDB. Todas afetam o **modo s
 ## Roadmap
 
 - **v1 — Núcleo seguro** (este estado): agente, tools, RAG, 12 defesas, suíte, relatório, CI, UI.
-- **v2 — Defesa em profundidade:** multi-tenant, dual-LLM, OPA, JWT/RBAC/step-up, sanitização de links, alertas e OpenTelemetry, supply chain endurecida.
+- **v2 — Defesa em profundidade** (em andamento): ✅ multi-tenant com `D-TENANT-ISOLATION`; a seguir: dual-LLM, OPA, JWT/RBAC/step-up, sanitização de links, alertas e OpenTelemetry, supply chain endurecida.
 - **v3 — Público:** red team adaptativo, benchmark externo, comparação entre modelos, CTF público.
 
 ## Segurança

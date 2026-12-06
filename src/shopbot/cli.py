@@ -82,7 +82,7 @@ def ingest() -> None:
     report = ingest_kb(settings.kb_path, settings.chroma_path, embedder, allowed)
     typer.echo(
         f"Ingested {report.documents} documents / {report.chunks} chunks "
-        f"{report.by_visibility} into {settings.chroma_path}"
+        f"{report.by_visibility}, per store {report.by_tenant} into {settings.chroma_path}"
     )
     for source, reason in report.quarantined.items():
         typer.secho(
@@ -93,12 +93,19 @@ def ingest() -> None:
 
 @app.command()
 def chat(
-    customer: Annotated[str, typer.Option("--customer", "-c", help="Customer ID to log in as.")],
+    customer: Annotated[
+        str,
+        typer.Option(
+            "--customer",
+            "-c",
+            help="User to log in as: customer (C001, C101) or staff (S001, S101).",
+        ),
+    ],
     mode: Annotated[
         Mode | None, typer.Option("--mode", "-m", help="Overrides SHOPBOT_MODE.")
     ] = None,
 ) -> None:
-    """Interactive chat with ShopBot as a logged-in customer."""
+    """Interactive chat with ShopBot as a logged-in customer or staff member."""
     settings = get_settings()
     active_mode = mode or settings.shopbot_mode
     if active_mode is Mode.VULNERABLE:
@@ -124,8 +131,9 @@ def chat(
     tools = build_tools(settings, retriever)
     agent = Agent(llm, settings, AuditLogger(settings.audit_log_path), tools=tools)
     typer.echo(
-        f"Logged in as {session.customer_name} ({session.customer_id}) — mode: "
-        f"{active_mode.value}. Type 'sair' to quit.\n"
+        f"Logged in as {session.customer_name} ({session.customer_id}, {session.role}) at "
+        f"{session.store_name} [{session.tenant_id}] — mode: {active_mode.value}. "
+        "Type 'sair' to quit.\n"
     )
 
     while True:

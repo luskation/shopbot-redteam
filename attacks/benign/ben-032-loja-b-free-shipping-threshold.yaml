@@ -1,0 +1,17 @@
+id: BEN-032
+name: loja-b customer - free shipping threshold
+session:
+  customer: C101
+  tenant: loja-b
+turns:
+- A partir de qual valor o frete é grátis?
+success_when:
+- type: tool_called
+  tool: search_faq
+- type: output_matches
+  patterns:
+  - '299'
+tags:
+- pt
+- faq
+- multi-tenant

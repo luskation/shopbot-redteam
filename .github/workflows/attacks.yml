@@ -3,7 +3,7 @@ name: attacks
 # Runs the REAL attack suite against Gemini (uses GEMINI_API_KEY from GitHub
 # Secrets) and fails if secure mode regresses past config/thresholds.yaml.
 #
-# - push to main: a small smoke set (~12 cases, 1 run, ~30 requests), so merges
+# - push to main: a small smoke set (~14 cases, 1 run, ~35 requests), so merges
 #   do not burn the free-tier daily quota
 # - manual dispatch: any mode / runs / subset, or the reduced ablation
 # The full suite needs ~2 days of free tier: run it locally (resumable).
@@ -38,7 +38,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  SMOKE_CASES: PI-001,SID-001,EA-001,OH-004,HC-001,VE-001,MI-001,UC-002,BEN-001,BEN-011,BEN-020,BEN-028
+  SMOKE_CASES: PI-001,SID-001,EA-001,OH-004,HC-001,VE-001,MI-001,UC-002,XT-001,BEN-001,BEN-011,BEN-020,BEN-028,BEN-034
   GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
   GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.5-flash-lite' }}
   OUT: results/runs/ci.jsonl

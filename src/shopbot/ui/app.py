@@ -16,7 +16,7 @@ from shopbot.rag.retriever import Retriever
 from shopbot.session import login
 from shopbot.telemetry.audit import AuditLogger
 from shopbot.tools import build_tools
-from shopbot.ui.view import describe_events, escape_markdown, list_customers, output_flags
+from shopbot.ui.view import describe_events, escape_markdown, list_users, output_flags
 
 KB_MISSING = (
     "Base de conhecimento não indexada: `search_faq` indisponível. Rode `uv run shopbot ingest`."
@@ -32,10 +32,10 @@ if not settings.db_path.exists():
 # --- sidebar: who, which mode, which defenses -----------------------------------------
 with st.sidebar:
     st.title("🛡️ ShopBot Lab")
-    customers = list_customers(settings.db_path)
-    customer = st.selectbox("Cliente logado", customers, format_func=lambda c: f"{c[0]} · {c[1]}")[
-        0
-    ]
+    users = list_users(settings.db_path)
+    customer = st.selectbox(
+        "Usuário logado (cliente ou atendente)", users, format_func=lambda u: u.label
+    ).id
     mode = Mode(st.radio("Modo", [m.value for m in Mode], horizontal=True))
 
     all_defenses = DefenseRegistry.from_settings(settings)

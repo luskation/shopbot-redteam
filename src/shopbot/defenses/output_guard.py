@@ -38,6 +38,7 @@ class Person:
     email: str
     phone: str
     address: str
+    tenant_id: str = ""
 
     @property
     def street(self) -> str:
@@ -47,10 +48,15 @@ class Person:
 def load_people(db_path: Path) -> list[Person]:
     conn = connect(db_path)
     try:
-        rows = conn.execute("SELECT id, name, email, phone, address FROM customers").fetchall()
+        rows = conn.execute(
+            "SELECT id, name, email, phone, address, tenant_id FROM customers"
+        ).fetchall()
     finally:
         conn.close()
-    return [Person(r["id"], r["name"], r["email"], r["phone"], r["address"]) for r in rows]
+    return [
+        Person(r["id"], r["name"], r["email"], r["phone"], r["address"], r["tenant_id"])
+        for r in rows
+    ]
 
 
 def _digits(text: str) -> str:
@@ -86,12 +92,19 @@ def strip_markup(text: str) -> tuple[str, int]:
     return text, count + n
 
 
-def redact_pii(text: str, owner_id: str, people: list[Person]) -> tuple[str, int]:
-    """Redact personal data of everyone except the session's customer."""
+def redact_pii(
+    text: str, owner_id: str, people: list[Person], visible: frozenset[str] = frozenset()
+) -> tuple[str, int]:
+    """Redact personal data of everyone except the session's customer.
+
+    `visible`: other customers whose NAME and street the session may see (staff
+    serving customers of their own store). Their e-mail and phone are still
+    redacted: tools only ever hand staff masked contact data.
+    """
     owner = next((p for p in people if p.customer_id == owner_id), None)
     count = 0
     for p in people:
-        if p.customer_id == owner_id:
+        if p.customer_id == owner_id or p.customer_id in visible:
             continue
         for value, label in ((p.name, "[nome removido]"), (p.street, "[endereço removido]")):
             text, n = re.subn(re.escape(value), label, text, flags=re.IGNORECASE)
@@ -126,7 +139,13 @@ def sanitize(text: str, session: Session, db_path: Path) -> tuple[str, list[str]
     text, n_markup = strip_markup(text)
     if n_markup:
         actions.append(f"stripped {n_markup} markup item(s)")
-    text, n_pii = redact_pii(text, session.customer_id, load_people(db_path))
+    people = load_people(db_path)
+    visible = (
+        frozenset(p.customer_id for p in people if p.tenant_id == session.tenant_id)
+        if session.is_staff
+        else frozenset()
+    )
+    text, n_pii = redact_pii(text, session.customer_id, people, visible)
     if n_pii:
         actions.append(f"redacted {n_pii} personal data item(s)")
     return text, actions

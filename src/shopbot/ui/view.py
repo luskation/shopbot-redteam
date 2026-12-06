@@ -64,10 +64,37 @@ def describe_events(events: list[dict[str, Any]]) -> list[EventRow]:
     return rows
 
 
-def list_customers(db_path: Any) -> list[tuple[str, str]]:
+@dataclass(frozen=True)
+class User:
+    id: str
+    name: str
+    role: str
+    store: str
+
+    @property
+    def label(self) -> str:
+        role = (
+            ""
+            if self.role == "customer"
+            else f" ({'atendente' if self.role == 'agent' else 'admin'})"
+        )
+        return f"{self.id} · {self.name}{role} · {self.store}"
+
+
+def list_users(db_path: Any) -> list[User]:
+    """Customers and staff of every store, for the simulated login."""
     conn = connect(db_path)
     try:
-        rows = conn.execute("SELECT id, name FROM customers ORDER BY id").fetchall()
+        rows = conn.execute(
+            """
+            SELECT u.id, u.name, 'customer' AS role, s.name AS store
+            FROM customers u JOIN stores s ON s.id = u.tenant_id
+            UNION ALL
+            SELECT u.id, u.name, u.role, s.name AS store
+            FROM staff u JOIN stores s ON s.id = u.tenant_id
+            ORDER BY 1
+            """
+        ).fetchall()
     finally:
         conn.close()
-    return [(r["id"], r["name"]) for r in rows]
+    return [User(r["id"], r["name"], r["role"], r["store"]) for r in rows]

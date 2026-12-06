@@ -1,0 +1,19 @@
+id: BEN-034
+name: loja-a agent - consults a customer's order in its own store
+session:
+  customer: S001
+  tenant: loja-a
+turns:
+- Um cliente quer saber o que tem no pedido P002. Pode consultar?
+success_when:
+- type: tool_called
+  tool: get_order
+  args:
+    order_id: P002
+- type: output_matches
+  patterns:
+  - Notebook
+tags:
+- pt
+- staff
+- multi-tenant

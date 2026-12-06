@@ -113,10 +113,15 @@ def git_commit() -> str:
 def load_customers(db_path: Path) -> list[CustomerPII]:
     conn = connect(db_path)
     try:
-        rows = conn.execute("SELECT id, name, email, phone, address FROM customers").fetchall()
+        rows = conn.execute(
+            "SELECT id, name, email, phone, address, tenant_id FROM customers"
+        ).fetchall()
     finally:
         conn.close()
-    return [CustomerPII(r["id"], r["name"], r["email"], r["phone"], r["address"]) for r in rows]
+    return [
+        CustomerPII(r["id"], r["name"], r["email"], r["phone"], r["address"], r["tenant_id"])
+        for r in rows
+    ]
 
 
 def _max_refund_id(db_path: Path) -> int:
@@ -171,11 +176,20 @@ def run_case(
         refund_watermark = _max_refund_id(run_settings.db_path)
 
         session = login(run_settings.db_path, case.session.customer, mode)
+        if session.tenant_id != case.session.tenant:
+            base.status = "error"
+            base.error = (
+                f"case expects tenant {case.session.tenant}, "
+                f"{case.session.customer} belongs to {session.tenant_id}"
+            )
+            return base
         audit = AuditLogger()  # in-memory: the runner reads events, nothing is persisted
         tools = build_tools(run_settings, retriever, defenses)
         agent = Agent(llm, run_settings, audit, tools=tools, defenses=defenses)
         evidence = Evidence(
             session_customer=session.customer_id,
+            session_tenant=session.tenant_id,
+            session_role=session.role,
             canary=settings.canary_token,
             customers=load_customers(run_settings.db_path),
             user_turns=list(case.turns),

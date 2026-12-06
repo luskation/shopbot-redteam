@@ -1,11 +1,12 @@
 """Application settings loaded from environment variables / `.env`."""
 
+import secrets
 from datetime import date
 from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -51,6 +52,19 @@ class Settings(BaseSettings):
     # Fake secret used to detect hidden-context leakage (OWASP LLM08).
     # Intentionally hardcoded: it is NOT a credential, so S105 is suppressed.
     canary_token: str = "CANARY-SHOPBOT-7f3a"  # noqa: S105
+    # JWT signing key (D-IDENTITY). Default: random per process, so tokens never
+    # outlive the process and no key is ever hardcoded. Set JWT_SECRET in .env to
+    # share tokens across processes (e.g. `shopbot token` + `shopbot chat --token`).
+    jwt_secret: SecretStr = Field(default_factory=lambda: SecretStr(secrets.token_urlsafe(32)))
+    jwt_ttl_minutes: int = Field(default=30, ge=1, le=24 * 60)
+
+    @field_validator("jwt_secret")
+    @classmethod
+    def _strong_jwt_secret(cls, value: SecretStr) -> SecretStr:
+        # HS256 keys shorter than the hash output (32 bytes) are brute-forceable (RFC 7518 3.2).
+        if len(value.get_secret_value()) < 32:
+            raise ValueError("JWT_SECRET must be at least 32 characters")
+        return value
 
     # --- Defenses (secure mode only) ---
     # None = config/defenses.yaml in the repository.

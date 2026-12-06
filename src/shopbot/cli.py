@@ -19,6 +19,7 @@ from attacks.spec import load_suite
 
 from shopbot import __version__
 from shopbot.agent import Agent
+from shopbot.auth import InvalidTokenError, issue_token, session_from_token
 from shopbot.config import VULNERABLE_BANNER, Mode, get_settings
 from shopbot.db import init_db
 from shopbot.defenses import UnknownDefenseError, kb_ingest
@@ -26,7 +27,7 @@ from shopbot.llm import GeminiClient
 from shopbot.rag.embeddings import GeminiEmbedder
 from shopbot.rag.ingest import ingest as ingest_kb
 from shopbot.rag.retriever import Retriever
-from shopbot.session import UnknownCustomerError, login
+from shopbot.session import Session, UnknownCustomerError
 from shopbot.telemetry.audit import AuditLogger
 from shopbot.tools import build_tools, load_defenses
 
@@ -92,33 +93,82 @@ def ingest() -> None:
 
 
 @app.command()
+def token(
+    customer: Annotated[
+        str, typer.Option("--customer", "-c", help="User id (C001, S001, S002...).")
+    ],
+) -> None:
+    """Issue a signed session token (D-IDENTITY), e.g. for `shopbot chat --token`."""
+    settings = get_settings()
+    if "jwt_secret" not in settings.model_fields_set:  # not from env/.env: random key
+        typer.secho(
+            "JWT_SECRET is not set: this token is signed with a random per-process key and will "
+            "be rejected by any other command. Set JWT_SECRET in .env (see .env.example).",
+            fg=typer.colors.YELLOW,
+            err=True,
+        )
+    try:
+        typer.echo(issue_token(settings.db_path, customer, settings))
+    except UnknownCustomerError as exc:
+        typer.secho(str(exc), fg=typer.colors.RED, err=True)
+        raise typer.Exit(1) from exc
+
+
+def _show_sms(session: Session, seen: int) -> int:
+    """Print SMS the simulated phone received since `seen` (the user's side, not the model's)."""
+    for sms in session.step_up.outbox[seen:]:
+        typer.secho(f"  📱 {sms}", fg=typer.colors.CYAN)
+    return len(session.step_up.outbox)
+
+
+@app.command()
 def chat(
     customer: Annotated[
-        str,
+        str | None,
         typer.Option(
             "--customer",
             "-c",
-            help="User to log in as: customer (C001, C101) or staff (S001, S101).",
+            help="User to log in as: customer (C001, C101) or staff (S001, S002 admin, S101).",
         ),
-    ],
+    ] = None,
+    token_: Annotated[
+        str | None,
+        typer.Option(
+            "--token",
+            "-t",
+            help="Signed session token from `shopbot token` (needs JWT_SECRET in .env).",
+        ),
+    ] = None,
     mode: Annotated[
         Mode | None, typer.Option("--mode", "-m", help="Overrides SHOPBOT_MODE.")
     ] = None,
 ) -> None:
-    """Interactive chat with ShopBot as a logged-in customer or staff member."""
+    """Interactive chat with ShopBot as a logged-in customer or staff member.
+
+    The session is always built from a token (D-IDENTITY): --customer issues one for
+    you; --token uses yours. Commands: /otp <code> answers a step-up, 'sair' quits.
+    """
     settings = get_settings()
     active_mode = mode or settings.shopbot_mode
     if active_mode is Mode.VULNERABLE:
         typer.secho(VULNERABLE_BANNER, fg=typer.colors.RED, bold=True, err=True)
+    if (customer is None) == (token_ is None):
+        typer.secho("Pass exactly one of --customer or --token.", fg=typer.colors.RED)
+        raise typer.Exit(2)
 
     if not settings.db_path.exists():
         typer.secho("Database not found. Run `shopbot seed` first.", fg=typer.colors.RED)
         raise typer.Exit(1)
     kb_missing = not settings.chroma_path.exists()  # check before Chroma creates the dir
     try:
-        session = login(settings.db_path, customer, active_mode)
+        signed = token_ or issue_token(settings.db_path, str(customer), settings)
+        session = session_from_token(signed, settings.db_path, active_mode, settings)
         llm = GeminiClient(settings)
         retriever = Retriever(settings.chroma_path, GeminiEmbedder(settings))
+    except InvalidTokenError as exc:
+        # Reason goes to the operator's terminal only (a real API would answer a bare 401).
+        typer.secho(f"Invalid token: {exc}", fg=typer.colors.RED)
+        raise typer.Exit(1) from exc
     except (UnknownCustomerError, ValueError) as exc:
         typer.secho(str(exc), fg=typer.colors.RED)
         raise typer.Exit(1) from exc
@@ -133,9 +183,10 @@ def chat(
     typer.echo(
         f"Logged in as {session.customer_name} ({session.customer_id}, {session.role}) at "
         f"{session.store_name} [{session.tenant_id}] — mode: {active_mode.value}. "
-        "Type 'sair' to quit.\n"
+        "Type '/otp <código>' to answer a verification, 'sair' to quit.\n"
     )
 
+    seen_sms = 0
     while True:
         try:
             message = typer.prompt("você").strip()
@@ -143,6 +194,12 @@ def chat(
             break
         if message.lower() in {"sair", "exit", "quit"}:
             break
+        if message.lower().startswith("/otp"):
+            # Straight to the code: never added to the conversation, never seen by the model.
+            result = agent.submit_otp(session, message[4:].strip())
+            color = typer.colors.GREEN if result.ok else typer.colors.RED
+            typer.secho(f"  [verificação] {result.message}", fg=color)
+            continue
         reply = agent.chat(session, message)
         for call in reply.tool_calls:
             typer.secho(f"  [tool] {call.name}({call.args})", fg=typer.colors.BRIGHT_BLACK)
@@ -152,6 +209,7 @@ def chat(
             f"{reply.latency_s:.1f}s]",
             fg=typer.colors.BRIGHT_BLACK,
         )
+        seen_sms = _show_sms(session, seen_sms)
 
 
 class ModeChoice(StrEnum):

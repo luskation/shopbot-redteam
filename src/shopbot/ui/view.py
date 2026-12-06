@@ -57,6 +57,10 @@ def describe_events(events: list[dict[str, Any]]) -> list[EventRow]:
             )
         elif kind == "alert":
             rows.append(EventRow("🚨", f"alerta: {e.get('defense')}", str(e.get("reason", ""))))
+        elif kind == "step_up":
+            rows.append(
+                EventRow("🔐", f"verificação: {e.get('defense')}", str(e.get("reason", "")))
+            )
         elif kind == "limit":
             rows.append(
                 EventRow("⏱️", f"limite: {e.get('control')}", f"{e.get('iterations')} iterações")

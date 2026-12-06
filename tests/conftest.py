@@ -18,6 +18,7 @@ ENV_VARS = (
     "LAB_MAX_ITERATIONS",
     "CANARY_TOKEN",
     "AUDIT_LOG_PATH",
+    "JWT_SECRET",
 )
 
 

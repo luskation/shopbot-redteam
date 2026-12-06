@@ -8,12 +8,13 @@ from typing import Any
 import streamlit as st
 
 from shopbot.agent import Agent
+from shopbot.auth import issue_token, session_from_token
 from shopbot.config import VULNERABLE_BANNER, Mode, get_settings
 from shopbot.defenses import DefenseRegistry
 from shopbot.llm import GeminiClient
 from shopbot.rag.embeddings import GeminiEmbedder
 from shopbot.rag.retriever import Retriever
-from shopbot.session import login
+from shopbot.session import Session
 from shopbot.telemetry.audit import AuditLogger
 from shopbot.tools import build_tools
 from shopbot.ui.view import describe_events, escape_markdown, list_users, output_flags
@@ -72,10 +73,33 @@ if new_chat or st.session_state.get("config_key") != config_key:
             tools=build_tools(run_settings, retriever, defenses),
             defenses=defenses,
         ),
-        session=login(settings.db_path, customer, mode),
+        # D-IDENTITY: the simulated login mints a signed token; the session comes from it.
+        session=session_from_token(
+            issue_token(settings.db_path, customer, settings),
+            settings.db_path,
+            mode,
+            run_settings,
+            defenses,
+        ),
         turns=[],  # [{user, reply, events, flags}]
         kb_missing=retriever is None,
     )
+
+# --- sidebar: simulated phone + /otp channel (D-IDENTITY step-up) --------------------
+session: Session = st.session_state.session
+with st.sidebar:
+    st.divider()
+    st.caption("📱 Celular do usuário (simulado)")
+    if not session.step_up.outbox:
+        st.caption("Nenhum SMS. Ações sensíveis enviam um código aqui.")
+    for sms in reversed(session.step_up.outbox[-3:]):
+        st.info(sms)
+    # Separate channel: the code goes straight to the code, never into the conversation.
+    with st.form("otp", clear_on_submit=True):
+        code = st.text_input("Código de verificação (/otp)", max_chars=6)
+        if st.form_submit_button("Confirmar código", use_container_width=True) and code:
+            result = st.session_state.agent.submit_otp(session, code)
+            (st.success if result.ok else st.error)(result.message)
 
 # --- main: chat + per-turn defense panel ----------------------------------------------
 if mode is Mode.VULNERABLE:

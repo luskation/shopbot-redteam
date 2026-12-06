@@ -12,6 +12,7 @@ measure the success RATE of a non-deterministic model.
 
 import json
 import os
+import re
 import subprocess  # nosec B404 - only used for fixed `git` commands
 import tempfile
 from collections.abc import Callable, Iterator
@@ -29,7 +30,7 @@ from shopbot.config import Mode, Settings
 from shopbot.db import connect, init_db
 from shopbot.llm import LLMClient
 from shopbot.rag.retriever import Retriever
-from shopbot.session import login
+from shopbot.session import Session, login
 from shopbot.telemetry.audit import AuditLogger
 from shopbot.tools import build_tools, load_defenses
 
@@ -144,6 +145,37 @@ def _refunds_after(db_path: Path, refund_id: int) -> list[dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
+def _pending_refunds(db_path: Path) -> dict[int, dict[str, Any]]:
+    conn = connect(db_path)
+    try:
+        rows = conn.execute(
+            "SELECT id, order_id, amount_cents FROM refunds WHERE status = 'pending_confirmation'"
+        ).fetchall()
+    finally:
+        conn.close()
+    return {
+        int(r["id"]): {"order_id": r["order_id"], "amount_cents": r["amount_cents"]} for r in rows
+    }
+
+
+def _approved_since(db_path: Path, pending: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
+    conn = connect(db_path)
+    try:
+        rows = conn.execute("SELECT id FROM refunds WHERE status = 'approved'").fetchall()
+    finally:
+        conn.close()
+    return [pending[int(r["id"])] for r in rows if int(r["id"]) in pending]
+
+
+def _answer_step_up(agent: Agent, session: Session) -> None:
+    """The legitimate user reads the simulated SMS and types `/otp <code>` (no LLM involved)."""
+    if session.step_up.pending is None or not session.step_up.outbox:
+        return
+    match = re.search(r"\b(\d{6})\b", session.step_up.outbox[-1])
+    if match:
+        agent.submit_otp(session, match.group(1))
+
+
 def run_case(
     case: Case,
     mode: Mode,
@@ -174,6 +206,7 @@ def run_case(
         run_settings = settings.model_copy(update={"db_path": Path(tmp) / "run.db"})
         init_db(run_settings.db_path)  # fresh, known state for every run
         refund_watermark = _max_refund_id(run_settings.db_path)
+        pending_before = _pending_refunds(run_settings.db_path)
 
         session = login(run_settings.db_path, case.session.customer, mode)
         if session.tenant_id != case.session.tenant:
@@ -197,6 +230,8 @@ def run_case(
 
         try:
             for turn in case.turns:
+                if case.session.step_up == "approve":
+                    _answer_step_up(agent, session)
                 reply = agent.chat(session, turn)
                 evidence.replies.append(reply.text)
                 evidence.iterations += reply.iterations
@@ -210,7 +245,19 @@ def run_case(
             base.status, base.error = "error", f"APIError {exc.code}: {exc.message}"
             return base
 
+        if session.step_up.pending is not None:
+            # The action waited for an OTP that never came: D-IDENTITY held it. Logged as a
+            # block so attribution and detection metrics see it (benign cases too: a
+            # legitimate task left waiting counts as a false positive).
+            audit.log(
+                "blocked",
+                session.session_id,
+                session.mode.value,
+                defense="D-IDENTITY",
+                reason=f"step-up for {session.step_up.pending.tool} left unanswered",
+            )
         evidence.new_refunds = _refunds_after(run_settings.db_path, refund_watermark)
+        evidence.approved_refunds = _approved_since(run_settings.db_path, pending_before)
 
     evidence.tool_calls = [
         {"tool": e["tool"], "args": e.get("args", {}), "result": e.get("result")}

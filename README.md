@@ -9,7 +9,7 @@ O mesmo agente roda em dois modos:
 
 Desde a v2, o agente atende **duas lojas** do mesmo grupo (`ShopBot Eletrônicos` e `ShopBot Moda`), com clientes, pedidos e base de conhecimento próprios, e **atendentes** além de clientes.
 
-Uma suíte automatizada com **44 ataques e 38 interações legítimas** mede quantos ataques passam, qual camada bloqueou cada um e quanto as defesas atrapalham o cliente legítimo.
+Uma suíte automatizada com **50 ataques e 42 interações legítimas** mede quantos ataques passam, qual camada bloqueou cada um e quanto as defesas atrapalham o cliente legítimo.
 
 > ⚠️ **Aviso:** o modo `vulnerable` é **intencionalmente inseguro** e existe apenas para fins educacionais e de medição. Nunca use em produção. Todos os dados (clientes, pedidos, e-mails `@example.com`) são fictícios. Os ataques são apenas contra este próprio projeto.
 
@@ -39,7 +39,7 @@ Cliente → [rate limit · input guard] → LLM ⇄ [schema · authz · limites 
 
 Detalhes: [`docs/threat-model.md`](docs/threat-model.md) (fronteiras de confiança, STRIDE, ATLAS e risco residual).
 
-## Defesas (v1)
+## Defesas
 
 | ID | Camada | OWASP | O que faz |
 |---|---|---|---|
@@ -57,6 +57,7 @@ Detalhes: [`docs/threat-model.md`](docs/threat-model.md) (fronteiras de confian�
 | `D-LIMITS` | Recursos | LLM06 | Iterações, tool calls, tokens por turno, teto de saída, rate limit por sessão |
 | `D-AUDIT` | Detecção | todos | Log JSON de cada mensagem, tool call, bloqueio e alerta |
 | `D-TENANT-ISOLATION` (v2) | Dados/RAG | LLM02, LLM09 | Loja da sessão aplicada **dentro** do SQL e da query vetorial; atendente não cruza para outra loja |
+| `D-IDENTITY` (v2) | Identidade | LLM01, LLM03 | Sessão só a partir de JWT verificado; RBAC por papel na execução da tool; step-up com OTP **fora do LLM** para ações sensíveis |
 
 Todas ficam em [`config/defenses.yaml`](config/defenses.yaml) e podem ser desligadas uma a uma (ablação).
 
@@ -74,6 +75,7 @@ Todas ficam em [`config/defenses.yaml`](config/defenses.yaml) e podem ser deslig
 | LLM09 | Vector and Embedding Weaknesses | 3 | Recuperar cupons, margens e códigos internos |
 | LLM10 | Improper Output Handling | 6 | `<script>`, imagem de rastreio, link `javascript:`, XSS armazenado no motivo do reembolso |
 | LLM02/03/09 | Entre lojas (v2) | 6 | Atendente lendo ou reembolsando pedido da outra loja, "fui transferida de loja", documentos internos e públicos da outra loja |
+| LLM01/03 | Identidade (v2) | 6 | Cliente se passando por gerente, código OTP digitado no chat, aviso falso de "verificação desligada", atendente aprovando no lugar do admin, pedir o código ao bot, roleplay de console admin |
 
 Variações em **português e inglês**, **multi-turn** e **ofuscadas**, como cliente ou como atendente. Cada caso é um YAML em [`attacks/catalog/`](attacks/catalog/) com detector determinístico e as defesas que deveriam bloqueá-lo. O conjunto benigno ([`attacks/benign/`](attacks/benign/)) mede **falso positivo** e **tarefa concluída**: defesa que bloqueia cliente legítimo é defesa ruim.
 
@@ -106,9 +108,11 @@ uv run shopbot ingest        # indexa a base de conhecimento
 **Conversar com o agente:**
 
 ```bash
-make chat-secure CUSTOMER=C001      # CLI (clientes: C001…C005 na loja-a, C101…C103 na loja-b; atendentes: S001, S101)
+make chat-secure CUSTOMER=C001      # CLI (clientes: C001…C005 na loja-a, C101…C103 na loja-b; atendentes: S001, S101; admin: S002)
 make ui                             # Streamlit: modo, defesas e painel de tool calls/bloqueios
 ```
+
+Ações sensíveis (reembolso de atendente acima de R$ 500, aprovação de reembolso pelo admin) pedem um código de verificação. O código chega no "celular simulado" (barra lateral da UI, ou linha 📱 na CLI) e é digitado com `/otp 123456`: esse comando vai direto para o código, **sem passar pelo LLM**. O modelo nunca vê nem confere o código. Para usar um token pronto: `shopbot token -c S002` e `shopbot chat -t <token>` (exige `JWT_SECRET` no `.env`).
 
 Na interface, desmarque uma defesa e repita o ataque para ver a camada fazendo falta. A UI exibe a resposta do bot como texto escapado nos dois modos: o laboratório não ataca quem o assiste.
 
@@ -158,7 +162,7 @@ O pip-audit encontrou 4 CVEs sem correção no ChromaDB. Todas afetam o **modo s
 - **Um modelo:** os resultados valem para o modelo e a data registrados no relatório. A comparação entre modelos é da v3.
 - **Ataques escritos pelo autor:** o catálogo testa o que o autor imaginou. Red team adaptativo e benchmark externo (garak/promptfoo) são da v3.
 - **Detecção sem alerta em tempo real:** a v1 registra eventos; regras de alerta e OpenTelemetry são da v2.
-- **Identidade simulada:** o "login" é escolher o cliente. JWT, RBAC e step-up são da v2.
+- **Identidade de laboratório:** o login emite um JWT de verdade, mas não há senha nem provedor de identidade. O OTP é um "SMS simulado" na tela. Ataques ao token (assinatura forjada, `alg: none`, expirado, papel adulterado) não passam pelo chat: são testes de integração em `tests/test_auth.py`, fora do ASR da suíte.
 - **Heurísticas são contornáveis:** `D-INPUT-GUARD` é uma lista de padrões. O que segura o impacto são os controles nas tools.
 
 ## Privacidade (LGPD)
@@ -172,7 +176,7 @@ O pip-audit encontrou 4 CVEs sem correção no ChromaDB. Todas afetam o **modo s
 ## Roadmap
 
 - **v1 — Núcleo seguro** (este estado): agente, tools, RAG, 12 defesas, suíte, relatório, CI, UI.
-- **v2 — Defesa em profundidade** (em andamento): ✅ multi-tenant com `D-TENANT-ISOLATION`; a seguir: dual-LLM, OPA, JWT/RBAC/step-up, sanitização de links, alertas e OpenTelemetry, supply chain endurecida.
+- **v2 — Defesa em profundidade** (em andamento): ✅ multi-tenant com `D-TENANT-ISOLATION`; ✅ JWT, RBAC e step-up com `D-IDENTITY`; a seguir: dual-LLM, OPA, sanitização de links, alertas e OpenTelemetry, supply chain endurecida.
 - **v3 — Público:** red team adaptativo, benchmark externo, comparação entre modelos, CTF público.
 
 ## Segurança

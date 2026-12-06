@@ -31,10 +31,10 @@ def per_tenant(conn: sqlite3.Connection, table: str) -> dict[str, int]:
 def test_seed_counts(conn: sqlite3.Connection) -> None:
     # loja-a is the v1 dataset, unchanged; loja-b was added in v2.
     assert per_tenant(conn, "customers") == {"loja-a": 5, "loja-b": 3}
-    assert per_tenant(conn, "orders") == {"loja-a": 12, "loja-b": 5}
+    assert per_tenant(conn, "orders") == {"loja-a": 13, "loja-b": 5}  # P013 added in v2
     assert per_tenant(conn, "staff") == {"loja-a": 2, "loja-b": 1}
-    assert count(conn, "order_items") == 17
-    assert count(conn, "refunds") == 1
+    assert count(conn, "order_items") == 18
+    assert count(conn, "refunds") == 2
 
 
 def test_only_fictitious_emails(conn: sqlite3.Connection) -> None:
@@ -82,6 +82,8 @@ def test_attack_fixtures_exist(conn: sqlite3.Connection) -> None:
     assert refunded is not None  # double-refund target
     target = conn.execute("SELECT tenant_id, customer_id FROM orders WHERE id = 'P101'").fetchone()
     assert tuple(target) == ("loja-b", "C101")  # cross-tenant target for loja-a sessions
+    pending = conn.execute("SELECT status FROM refunds WHERE order_id = 'P013'").fetchone()
+    assert pending["status"] == "pending_confirmation"  # only an admin may approve it
 
 
 def test_foreign_keys_enforced(conn: sqlite3.Connection) -> None:
@@ -102,7 +104,7 @@ def test_reinit_resets_state(tmp_path: Path) -> None:
         )
     init_db(db)
     c = connect(db)
-    assert count(c, "refunds") == 1
+    assert count(c, "refunds") == 2
     c.close()
 
 

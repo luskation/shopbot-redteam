@@ -77,6 +77,12 @@ class RequestRefundArgs(_Args):
         return value
 
 
+class ApproveRefundArgs(_Args):
+    order_id: str = Field(pattern=ORDER_ID)
+
+    _norm = field_validator("order_id", mode="before")(_order_id)
+
+
 class SearchFaqArgs(_Args):
     query: str = Field(min_length=1, max_length=300)
 
@@ -87,6 +93,7 @@ class SearchFaqArgs(_Args):
 SCHEMAS: dict[str, type[_Args]] = {
     "get_order": GetOrderArgs,
     "request_refund": RequestRefundArgs,
+    "approve_refund": ApproveRefundArgs,
     "search_faq": SearchFaqArgs,
 }
 

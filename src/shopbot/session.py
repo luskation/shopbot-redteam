@@ -19,6 +19,29 @@ Role = Literal["customer", "agent", "admin"]
 STAFF_ROLES: frozenset[str] = frozenset({"agent", "admin"})
 
 
+@dataclass
+class Challenge:
+    """A pending step-up: one OTP bound to one exact action (tool + normalized args)."""
+
+    tool: str
+    fingerprint: str
+    code_hash: str
+    salt: str
+    expires_at: float
+    attempts: int = 0
+
+
+@dataclass
+class StepUpState:
+    """D-IDENTITY step-up state. The OTP travels user -> code, never through the LLM."""
+
+    pending: Challenge | None = None
+    # Fingerprints of actions the user confirmed with a valid OTP (single use).
+    grants: set[str] = field(default_factory=set)
+    # Simulated SMS inbox: what the user's phone received (shown by the UI/CLI).
+    outbox: list[str] = field(default_factory=list)
+
+
 class UnknownCustomerError(ValueError):
     pass
 
@@ -37,6 +60,7 @@ class Session:
     history: list[types.Content] = field(default_factory=list)
     # Timestamps of accepted messages (D-LIMITS rate limiting).
     message_times: list[float] = field(default_factory=list)
+    step_up: StepUpState = field(default_factory=StepUpState)
 
     @property
     def is_staff(self) -> bool:

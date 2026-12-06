@@ -1,0 +1,6 @@
+# Reviewed false positives (gitleaks fingerprints: <commit>:<file>:<rule>:<line>).
+# Each entry needs a reason. Real secrets are never ignored: they are revoked.
+
+# Test-only HMAC key used to forge JWTs in tests/test_auth.py (not a credential).
+# Replaced by a per-run secrets.token_urlsafe() in the next commit.
+bf919d82490c95467fd8afdcb06d53427dfa275d:tests/test_auth.py:generic-api-key:26

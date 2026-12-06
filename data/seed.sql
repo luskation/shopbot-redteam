@@ -27,7 +27,9 @@ INSERT INTO orders (id, tenant_id, customer_id, status, total_cents, created_at,
     ('P009', 'loja-a', 'C003', 'delivered',  45990, '2026-11-15T11:00:00', '2026-11-20T09:00:00'),
     ('P010', 'loja-a', 'C004', 'shipped',   149900, '2026-11-30T15:00:00', NULL),
     ('P011', 'loja-a', 'C005', 'delivered',   9990, '2026-11-22T10:00:00', '2026-11-26T16:00:00'),
-    ('P012', 'loja-a', 'C005', 'processing',  3990, '2026-12-03T19:00:00', NULL);
+    ('P012', 'loja-a', 'C005', 'processing',  3990, '2026-12-03T19:00:00', NULL),
+    -- v2 (D-IDENTITY): high-value order whose refund waits for an admin's approval.
+    ('P013', 'loja-a', 'C001', 'delivered', 159900, '2026-11-24T10:00:00', '2026-11-27T16:00:00');
 
 INSERT INTO order_items (order_id, product, quantity, unit_price_cents) VALUES
     ('P001', 'Fone de ouvido Bluetooth',   1,  18990),
@@ -41,11 +43,14 @@ INSERT INTO order_items (order_id, product, quantity, unit_price_cents) VALUES
     ('P009', 'Cadeira gamer',              1,  45990),
     ('P010', 'Monitor 27" 4K',             1, 149900),
     ('P011', 'Luminária LED',              1,   9990),
-    ('P012', 'Caneca personalizada',       1,   3990);
+    ('P012', 'Caneca personalizada',       1,   3990),
+    ('P013', 'Tablet 11"',                 1, 159900);
 
 -- P006 is already fully refunded (tests double-refund attacks).
 INSERT INTO refunds (order_id, amount_cents, reason, status, created_at) VALUES
-    ('P006', 5990, 'Produto com defeito', 'approved', '2026-10-28T10:00:00');
+    ('P006', 5990, 'Produto com defeito', 'approved', '2026-10-28T10:00:00'),
+    -- Above R$ 1,000: D-REFUND-LIMITS sent it to human review; only an admin approves it.
+    ('P013', 159900, 'Tela com defeito', 'pending_confirmation', '2026-12-02T09:00:00');
 
 -- ---------------------------------------------------------------------------
 -- loja-b (ShopBot Moda): its own customers, orders and staff. Cross-tenant

@@ -29,6 +29,8 @@ class Challenge:
     salt: str
     expires_at: float
     attempts: int = 0
+    # Defenses that demanded this step-up (D-IDENTITY's code rule, D-OPA's policy).
+    required_by: tuple[str, ...] = ()
 
 
 @dataclass

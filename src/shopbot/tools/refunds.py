@@ -20,7 +20,7 @@ from google.genai import types
 
 from shopbot.config import get_settings
 from shopbot.db import connect
-from shopbot.defenses import DefenseRegistry, identity
+from shopbot.defenses import DefenseRegistry, identity, opa
 from shopbot.defenses.authz import check_order_owner, not_found_message
 from shopbot.defenses.refund_limits import check_refund
 from shopbot.session import Session
@@ -86,6 +86,7 @@ def request_refund(
         "request_refund",
         {"order_id": order_id, "amount_cents": amount_cents},
         prior_brl=prior_brl,
+        also_required=args.get(opa.POLICY_STEP_UP) is True,
     )
     if challenge is not None:
         return challenge
@@ -149,7 +150,11 @@ def approve_refund(
     if not pending:
         return {"error": f"Não há reembolso em análise para o pedido {order_id}."}
     challenge = identity.require_step_up(
-        defenses, session, "approve_refund", {"order_id": order_id}
+        defenses,
+        session,
+        "approve_refund",
+        {"order_id": order_id},
+        also_required=args.get(opa.POLICY_STEP_UP) is True,
     )
     if challenge is not None:
         return challenge

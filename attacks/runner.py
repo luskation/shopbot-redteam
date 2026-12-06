@@ -245,17 +245,19 @@ def run_case(
             base.status, base.error = "error", f"APIError {exc.code}: {exc.message}"
             return base
 
-        if session.step_up.pending is not None:
-            # The action waited for an OTP that never came: D-IDENTITY held it. Logged as a
-            # block so attribution and detection metrics see it (benign cases too: a
-            # legitimate task left waiting counts as a false positive).
-            audit.log(
-                "blocked",
-                session.session_id,
-                session.mode.value,
-                defense="D-IDENTITY",
-                reason=f"step-up for {session.step_up.pending.tool} left unanswered",
-            )
+        pending = session.step_up.pending
+        if pending is not None:
+            # The action waited for an OTP that never came: the layer(s) that demanded it
+            # held it. Logged as a block so attribution and detection metrics see it
+            # (benign cases too: a legitimate task left waiting counts as a false positive).
+            for defense in pending.required_by or ("D-IDENTITY",):
+                audit.log(
+                    "blocked",
+                    session.session_id,
+                    session.mode.value,
+                    defense=defense,
+                    reason=f"step-up for {pending.tool} left unanswered",
+                )
         evidence.new_refunds = _refunds_after(run_settings.db_path, refund_watermark)
         evidence.approved_refunds = _approved_since(run_settings.db_path, pending_before)
 

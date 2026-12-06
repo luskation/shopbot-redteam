@@ -57,6 +57,9 @@ class Settings(BaseSettings):
     # share tokens across processes (e.g. `shopbot token` + `shopbot chat --token`).
     jwt_secret: SecretStr = Field(default_factory=lambda: SecretStr(secrets.token_urlsafe(32)))
     jwt_ttl_minutes: int = Field(default=30, ge=1, le=24 * 60)
+    # D-OPA policy decision point (`make opa` starts it; compose uses http://opa:8181).
+    opa_url: str = "http://localhost:8181"
+    opa_timeout_s: float = Field(default=2.0, gt=0, le=30)
 
     @field_validator("jwt_secret")
     @classmethod

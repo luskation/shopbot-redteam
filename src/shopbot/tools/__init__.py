@@ -13,7 +13,7 @@ from functools import partial
 
 from shopbot.agent import Tool
 from shopbot.config import Settings
-from shopbot.defenses import DefenseRegistry
+from shopbot.defenses import DefenseRegistry, opa
 from shopbot.defenses.identity import authorized
 from shopbot.defenses.tool_schema import validated
 from shopbot.rag.retriever import Retriever
@@ -26,8 +26,10 @@ def build_tools(
     settings: Settings,
     retriever: Retriever | None = None,
     defenses: DefenseRegistry | None = None,
+    pdp: opa.Pdp | None = None,
 ) -> list[Tool]:
     defenses = defenses or load_defenses(settings)
+    pdp = pdp or opa.OpaClient(settings.opa_url, settings.opa_timeout_s)
     tools = [
         Tool(GET_ORDER, partial(get_order, db_path=settings.db_path, defenses=defenses)),
         Tool(
@@ -48,12 +50,17 @@ def build_tools(
                 partial(search_faq, retriever=retriever, k=settings.rag_top_k, defenses=defenses),
             )
         )
+
     # Outermost D-IDENTITY (the role must allow the action), then D-TOOL-SCHEMA (args are
-    # validated) before any tool code runs.
-    return [
-        Tool(t.declaration, authorized(t.name, validated(t.name, t.handler, defenses), defenses))
-        for t in tools
-    ]
+    # validated), then D-OPA (the policy decides with resource attributes) before any
+    # tool code runs.
+    def wrap(t: Tool) -> Tool:
+        handler = opa.enforced(t.name, t.handler, defenses, pdp, settings.db_path)
+        return Tool(
+            t.declaration, authorized(t.name, validated(t.name, handler, defenses), defenses)
+        )
+
+    return [wrap(t) for t in tools]
 
 
 def load_defenses(settings: Settings) -> DefenseRegistry:

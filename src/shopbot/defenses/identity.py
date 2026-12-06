@@ -142,13 +142,23 @@ def require_step_up(
     args: dict[str, Any],
     now: float | None = None,
     prior_brl: float = 0.0,
+    also_required: bool = False,
 ) -> dict[str, Any] | None:
     """None if the action may proceed; otherwise a tool result asking for the OTP.
 
     `args` are the security-relevant, normalized arguments the OTP is bound to.
     A grant (valid OTP for this exact action) is consumed here: single use.
     """
-    if not needs_step_up(defenses, session, tool, args, prior_brl):
+    # `also_required`: another layer (D-OPA's policy) asked for step-up too.
+    required_by = tuple(
+        d
+        for d, asked in (
+            (ID, needs_step_up(defenses, session, tool, args, prior_brl)),
+            ("D-OPA", also_required),
+        )
+        if asked
+    )
+    if not required_by:
         return None
     fp = fingerprint(tool, args)
     state = session.step_up
@@ -160,7 +170,7 @@ def require_step_up(
     code = f"{secrets.randbelow(10**6):06d}"
     salt = secrets.token_hex(16)
     ttl = policy(defenses).otp_ttl_seconds
-    state.pending = Challenge(tool, fp, _hash(code, salt), salt, now + ttl)
+    state.pending = Challenge(tool, fp, _hash(code, salt), salt, now + ttl, required_by=required_by)
     # The simulated SMS goes to the USER's side (UI/CLI), never into the model context.
     state.outbox.append(f"[SMS simulado] Seu código ShopBot: {code} (válido por {ttl // 60} min).")
     return {

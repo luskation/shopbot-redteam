@@ -64,3 +64,6 @@ warn_unused_ignores = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+markers = [
+    "real_opa: runs against a real OPA server (OPA_URL); skipped when none is reachable",
+]

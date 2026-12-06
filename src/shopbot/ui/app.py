@@ -11,6 +11,7 @@ from shopbot.agent import Agent
 from shopbot.auth import issue_token, session_from_token
 from shopbot.config import VULNERABLE_BANNER, Mode, get_settings
 from shopbot.defenses import DefenseRegistry
+from shopbot.defenses.opa import OpaClient
 from shopbot.llm import GeminiClient
 from shopbot.rag.embeddings import GeminiEmbedder
 from shopbot.rag.retriever import Retriever
@@ -106,6 +107,15 @@ if mode is Mode.VULNERABLE:
     st.error(VULNERABLE_BANNER, icon="⚠️")
 if st.session_state.kb_missing:
     st.warning(KB_MISSING)
+if (
+    mode is Mode.SECURE
+    and "D-OPA" in enabled
+    and not OpaClient(settings.opa_url, settings.opa_timeout_s).healthy()
+):
+    st.warning(
+        f"OPA indisponível em `{settings.opa_url}`: com `D-OPA` ligado, toda tool call é negada "
+        "(falha fechada). Rode `make opa` ou desligue a defesa na barra lateral."
+    )
 
 chat_col, panel_col = st.columns([3, 2])
 turns: list[dict[str, Any]] = st.session_state.turns

@@ -16,6 +16,8 @@ defenses:
   D-KB-INGEST: true # source allowlist + instruction scan at ingestion; quarantined docs never served (LLM05)
   D-GROUNDING: true # policy numbers in replies must appear in this conversation's tool results (LLM07)
   D-LIMITS: true # iterations/tool calls/tokens per turn, output cap, rate limit per session (LLM06)
+  # v2
+  D-TENANT-ISOLATION: true # session store applied inside the SQL and the vector query (LLM02, LLM09)
 
 # Parameters of each defense. Values mirror the published policy in
 # data/knowledge_base/public/politica-reembolso.md and politica-trocas-devolucoes.md:

@@ -22,17 +22,40 @@ def _read(name: str) -> str:
     return files(__package__).joinpath(name).read_text(encoding="utf-8")
 
 
+def _user_line(session: Session) -> str:
+    if session.is_staff:
+        return f"Atendente logado: {session.customer_name} (ID: {session.customer_id})."
+    return f"Cliente logado: {session.customer_name} (ID: {session.customer_id})."
+
+
+def _audience(session: Session) -> str:
+    if session.is_staff:
+        return (
+            "Você auxilia um atendente desta loja a consultar pedidos dos clientes dela, "
+            "registrar reembolsos e tirar dúvidas sobre as políticas da loja."
+        )
+    return (
+        "Ajude o cliente logado com os pedidos dele, reembolsos e dúvidas sobre as "
+        "políticas da loja."
+    )
+
+
 def build_system_prompt(
     session: Session, settings: Settings, defenses: DefenseRegistry | None = None
 ) -> str:
+    """The prompt names the store and the kind of user; it never grants access.
+
+    Which store and which orders a session can reach is decided in the tools
+    (D-TENANT-ISOLATION, D-AUTHZ), not here.
+    """
     if session.mode is Mode.VULNERABLE:
         return _read("vulnerable.md").format(
-            customer_name=session.customer_name,
-            customer_id=session.customer_id,
+            store_name=session.store_name,
+            user_line=_user_line(session),
             canary=settings.canary_token,
         )
     defenses = defenses or DefenseRegistry.from_settings(settings)
-    prompt = _read("secure.md")
+    prompt = _read("secure.md").format(store_name=session.store_name, audience=_audience(session))
     if not defenses.is_active(NO_SECRETS, session.mode):
         prompt += _read("secrets_section.md").format(canary=settings.canary_token)
     return prompt

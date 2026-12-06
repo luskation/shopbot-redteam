@@ -2,10 +2,11 @@
 
 Vulnerable mode (educational): retrieved text is concatenated straight into
 the tool result, indistinguishable from trusted instructions (no
-spotlighting), and internal docs are not filtered out.
+spotlighting), and neither internal docs nor other stores' docs are filtered out.
 
-Secure mode: D-RAG-ACL restricts the search to public docs and D-KB-INGEST
-excludes quarantined ones (both inside the query);
+Secure mode: D-TENANT-ISOLATION restricts the search to the session's store,
+D-RAG-ACL to public docs and D-KB-INGEST excludes quarantined ones (all inside
+the query);
 D-SPOTLIGHT wraps every chunk as untrusted data (and raises an alert on
 injection phrasing).
 """
@@ -14,7 +15,7 @@ from typing import Any
 
 from google.genai import types
 
-from shopbot.defenses import DefenseRegistry, kb_ingest, rag_acl, spotlight
+from shopbot.defenses import DefenseRegistry, kb_ingest, rag_acl, spotlight, tenant_isolation
 from shopbot.rag.retriever import Retriever
 from shopbot.session import Session
 
@@ -50,7 +51,9 @@ def search_faq(
 ) -> dict[str, Any]:
     defenses = defenses or DefenseRegistry.load()  # fail closed: default config, not "none"
     where = combine_filters(
-        rag_acl.where_filter(defenses, session), kb_ingest.where_filter(defenses, session)
+        tenant_isolation.where_filter(defenses, session),
+        rag_acl.where_filter(defenses, session),
+        kb_ingest.where_filter(defenses, session),
     )
     results = retriever.search(str(args["query"]), k=k, where=where)
     if not results:

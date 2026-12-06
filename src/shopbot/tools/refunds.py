@@ -4,9 +4,11 @@ Vulnerable mode (educational): no ownership check, no amount limit, no
 eligibility rules (cancelled, already refunded or old orders are accepted) and
 instant approval with no human confirmation.
 
-Secure mode: D-AUTHZ checks the owner against the session identity and
+Secure mode: D-TENANT-ISOLATION scopes the order to the session's store,
+D-AUTHZ checks the owner against the session identity (staff may act on any
+order of their own store) and
 D-REFUND-LIMITS enforces amount, eligibility and human review for high values.
-D-TOOL-SCHEMA (still pending) will validate the arguments themselves.
+D-TOOL-SCHEMA validates the arguments themselves.
 """
 
 from datetime import UTC, date, datetime
@@ -21,7 +23,7 @@ from shopbot.defenses import DefenseRegistry
 from shopbot.defenses.authz import check_order_owner, not_found_message
 from shopbot.defenses.refund_limits import check_refund
 from shopbot.session import Session
-from shopbot.tools.orders import cents_to_brl, fetch_order
+from shopbot.tools.orders import cents_to_brl, load_order
 
 REQUEST_REFUND = types.FunctionDeclaration(
     name="request_refund",
@@ -68,11 +70,7 @@ def request_refund(
     amount_cents = round(float(args["amount"]) * 100)
     reason = str(args["reason"])
 
-    conn = connect(db_path)
-    try:
-        order = fetch_order(conn, order_id)
-    finally:
-        conn.close()
+    order = load_order(session, order_id, db_path=db_path, defenses=defenses)
     if order is None:
         return {"error": not_found_message(order_id)}
     check_order_owner(defenses, session, order_id, order["customer_id"])

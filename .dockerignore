@@ -1,0 +1,16 @@
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!src/
+!attacks/
+!config/
+!data/schema.sql
+!data/seed.sql
+!data/knowledge_base/
+!.streamlit/
+
+**/__pycache__
+**/*.py[cod]
+**/.env
+**/.env.*

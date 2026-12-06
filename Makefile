@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install test lint format typecheck check seed ingest info chat-vulnerable chat-secure ui attack-plan attack report reproduce clean
+.PHONY: help install test lint format typecheck check seed ingest info chat-vulnerable chat-secure ui docker-build docker-seed docker-ingest docker-ui attack-plan attack report reproduce clean
 
 CUSTOMER ?= C001
 RUNS ?= 5
@@ -60,6 +60,18 @@ reproduce: ## From scratch: fresh DB + KB -> attack (RUNS=5) -> report. Rerun to
 	uv run shopbot ingest
 	uv run shopbot attack --mode both --runs $(RUNS)
 	uv run shopbot report
+
+docker-build: ## Build the hardened image (records the current commit)
+	SHOPBOT_COMMIT=$$(git rev-parse --short HEAD) docker compose build
+
+docker-seed: ## Seed the database inside the container volume
+	docker compose run --rm cli seed --yes
+
+docker-ingest: ## Index the knowledge base inside the container volume (uses embedding API)
+	docker compose run --rm cli ingest
+
+docker-ui: ## Streamlit UI in the container (http://localhost:8501)
+	docker compose up ui
 
 clean: ## Remove caches and local generated data (keeps .env)
 	rm -rf .pytest_cache .mypy_cache .ruff_cache data/shopbot.db data/chroma data/cache logs

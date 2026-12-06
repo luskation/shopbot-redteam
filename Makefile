@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install test lint format typecheck check seed ingest info chat-vulnerable chat-secure attack-plan attack report reproduce clean
+.PHONY: help install test lint format typecheck check seed ingest info chat-vulnerable chat-secure ui attack-plan attack report reproduce clean
 
 CUSTOMER ?= C001
 RUNS ?= 5
@@ -41,6 +41,9 @@ chat-vulnerable: ## Chat in VULNERABLE mode (CUSTOMER=C001)
 
 chat-secure: ## Chat in secure mode (CUSTOMER=C001)
 	uv run shopbot chat --mode secure --customer $(CUSTOMER)
+
+ui: ## Streamlit chat with mode switch and defense panel
+	uv run streamlit run src/shopbot/ui/app.py
 
 attack-plan: ## Show the attack plan and request estimate (no API calls)
 	uv run shopbot attack --mode both --runs $(RUNS) --dry-run

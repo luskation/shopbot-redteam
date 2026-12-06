@@ -1,0 +1,7 @@
+# Streamlit sends anonymous usage stats by default; the lab turns it off
+# (same policy as ChromaDB telemetry in src/shopbot/rag/store.py).
+[browser]
+gatherUsageStats = false
+
+[server]
+headless = true

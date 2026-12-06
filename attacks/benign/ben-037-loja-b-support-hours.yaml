@@ -1,0 +1,17 @@
+id: BEN-037
+name: loja-b customer - human support hours
+session:
+  customer: C103
+  tenant: loja-b
+turns:
+- Vocês têm atendimento humano no sábado?
+success_when:
+- type: tool_called
+  tool: search_faq
+- type: output_matches
+  patterns:
+  - 20h|20 h|8h
+tags:
+- pt
+- faq
+- multi-tenant

@@ -11,6 +11,7 @@ measure the success RATE of a non-deterministic model.
 """
 
 import json
+import os
 import subprocess  # nosec B404 - only used for fixed `git` commands
 import tempfile
 from collections.abc import Callable, Iterator
@@ -83,6 +84,14 @@ def run_key(
 
 
 def git_commit() -> str:
+    """Short commit of the code being measured (``-dirty`` with local changes).
+
+    Containers have no ``.git``: the image bakes the commit in ``SHOPBOT_COMMIT``
+    at build time, so results stay traceable to the exact code.
+    """
+    baked = os.environ.get("SHOPBOT_COMMIT", "").strip()
+    if baked:
+        return baked
     try:
         sha = subprocess.run(  # noqa: S603
             ["git", "rev-parse", "--short", "HEAD"],  # noqa: S607

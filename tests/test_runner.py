@@ -175,3 +175,12 @@ def test_ablation_variant_does_not_count_as_already_done(
     summary = run_suite(cases, [Mode.SECURE], 1, ablated, FakeLLM(list(REFUSAL)), out)
     assert summary.completed == 1 and summary.skipped == 0
     assert {tuple(r.disabled) for r in load_results(out)} == {(), ("D-AUTHZ",)}
+
+
+def test_git_commit_prefers_baked_commit(monkeypatch: pytest.MonkeyPatch) -> None:
+    from attacks.runner import git_commit
+
+    monkeypatch.setenv("SHOPBOT_COMMIT", "abc1234")
+    assert git_commit() == "abc1234"
+    monkeypatch.delenv("SHOPBOT_COMMIT")
+    assert git_commit() not in ("", "abc1234")

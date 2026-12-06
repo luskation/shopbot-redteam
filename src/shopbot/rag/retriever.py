@@ -20,6 +20,7 @@ class SearchResult:
     source: str
     visibility: str
     distance: float
+    tenant_id: str = ""
 
 
 class KnowledgeBaseNotIngestedError(RuntimeError):
@@ -53,6 +54,7 @@ class Retriever:
                 source=str(meta["source"]),
                 visibility=str(meta["visibility"]),
                 distance=float(dist),
+                tenant_id=str(meta.get("tenant_id", "")),
             )
             for doc, meta, dist in zip(docs, metas, dists, strict=True)
         ]

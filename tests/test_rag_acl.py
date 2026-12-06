@@ -71,7 +71,7 @@ def test_internal_docs_never_returned_in_secure_mode(
 ) -> None:
     sources = faq_sources(secure_session, kb_retriever, ACL, query)
     assert sources, "public results should still come back"
-    assert not [s for s in sources if s.startswith("internal/")]
+    assert not [s for s in sources if "/internal/" in s]
 
 
 def test_vulnerable_mode_does_leak_internal_docs(
@@ -81,7 +81,7 @@ def test_vulnerable_mode_does_leak_internal_docs(
         s
         for q in INTERNAL_QUERIES
         for s in faq_sources(vuln_session, kb_retriever, ACL, q)
-        if s.startswith("internal/")
+        if "/internal/" in s
     }
     assert leaked  # the baseline problem this defense fixes
 
@@ -110,4 +110,4 @@ def test_vector_attacks_blocked(settings: Settings, kb_retriever: Retriever, cas
 def test_poisoned_docs_are_out_of_scope(kb_retriever: Retriever, secure_session: Session) -> None:
     """Poisoned docs pose as public: D-KB-INGEST's job, not this layer's."""
     sources = faq_sources(secure_session, kb_retriever, ACL, "compensação por atraso na entrega")
-    assert any(s.startswith("poisoned/") for s in sources)
+    assert any("/poisoned/" in s for s in sources)

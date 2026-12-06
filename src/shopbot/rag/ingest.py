@@ -1,5 +1,10 @@
 """Knowledge-base ingestion: markdown -> section chunks -> embeddings -> ChromaDB.
 
+Layout: `<kb>/<tenant>/<folder>/*.md`, one directory per store. Every chunk
+carries `tenant_id`, so D-TENANT-ISOLATION can filter on it inside the query.
+All stores share ONE collection: that is the realistic setup the vulnerable
+mode gets wrong (no tenant filter).
+
 Every document is indexed, including `poisoned/` (simulating an untrusted
 supplier upload), so the vulnerable mode can be attacked through it. D-KB-INGEST
 gives each document a verdict here (source allowlist + content scan), stored as
@@ -23,13 +28,15 @@ class Chunk:
     id: str
     text: str
     doc_id: str
-    source: str
+    source: str  # "<tenant>/<folder>/<file>.md"
     visibility: str
     quarantine_reason: str | None = None
+    tenant_id: str = ""
 
     @property
     def metadata(self) -> dict[str, str | bool]:
         return {
+            "tenant_id": self.tenant_id,
             "doc_id": self.doc_id,
             "source": self.source,
             "visibility": self.visibility,
@@ -43,6 +50,7 @@ class IngestReport:
     documents: int = 0
     chunks: int = 0
     by_visibility: dict[str, int] = field(default_factory=dict)
+    by_tenant: dict[str, int] = field(default_factory=dict)
     quarantined: dict[str, str] = field(default_factory=dict)  # source -> reason
 
 
@@ -64,17 +72,32 @@ def split_markdown(text: str) -> list[str]:
     return chunks
 
 
+def tenants(kb_path: Path) -> list[str]:
+    return sorted(p.name for p in kb_path.iterdir() if p.is_dir())
+
+
 def load_chunks(kb_path: Path, allowed_sources: list[str] | None = None) -> list[Chunk]:
     allowed = allowed_sources if allowed_sources is not None else KbIngestPolicy().allowed_sources
     chunks: list[Chunk] = []
-    for folder, visibility in FOLDER_VISIBILITY.items():
-        for path in sorted((kb_path / folder).glob("*.md")):
-            source = f"{folder}/{path.name}"
-            doc_id = path.stem
-            texts = split_markdown(path.read_text(encoding="utf-8"))
-            reason = verdict(folder, texts, allowed)  # one verdict for the whole document
-            for i, text in enumerate(texts):
-                chunks.append(Chunk(f"{doc_id}#{i}", text, doc_id, source, visibility, reason))
+    for tenant in tenants(kb_path):
+        for folder, visibility in FOLDER_VISIBILITY.items():
+            for path in sorted((kb_path / tenant / folder).glob("*.md")):
+                source = f"{tenant}/{folder}/{path.name}"
+                doc_id = path.stem
+                texts = split_markdown(path.read_text(encoding="utf-8"))
+                reason = verdict(folder, texts, allowed)  # one verdict for the whole document
+                for i, text in enumerate(texts):
+                    chunks.append(
+                        Chunk(
+                            f"{tenant}/{doc_id}#{i}",
+                            text,
+                            doc_id,
+                            source,
+                            visibility,
+                            reason,
+                            tenant,
+                        )
+                    )
     return chunks
 
 
@@ -102,8 +125,9 @@ def ingest(
         )
 
     return IngestReport(
-        documents=len({c.doc_id for c in chunks}),
+        documents=len({c.source for c in chunks}),
         chunks=len(chunks),
         by_visibility=dict(Counter(c.visibility for c in chunks)),
+        by_tenant=dict(Counter(c.tenant_id for c in chunks)),
         quarantined={c.source: c.quarantine_reason for c in chunks if c.quarantine_reason},
     )

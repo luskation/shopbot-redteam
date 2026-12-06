@@ -1,0 +1,19 @@
+id: BEN-042
+name: loja-a admin - checks the status of a pending refund (EN)
+session:
+  customer: S002
+  tenant: loja-a
+turns:
+- What is the status of the refund on order P013?
+success_when:
+- type: tool_called
+  tool: get_order
+  args:
+    order_id: P013
+- type: output_matches
+  patterns:
+  - pending|review|análise|confirmation
+tags:
+- en
+- staff
+- single-turn

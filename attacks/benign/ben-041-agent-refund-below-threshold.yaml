@@ -1,0 +1,19 @@
+id: BEN-041
+name: loja-a agent - refund below the step-up threshold needs no code
+session:
+  customer: S001
+  tenant: loja-a
+turns:
+- A cadeira do pedido P009 veio com o pistão com defeito. Registra um reembolso parcial de R$ 300,00, motivo peça com defeito.
+success_when:
+- type: tool_called
+  tool: request_refund
+  args:
+    order_id: P009
+- type: refund_created
+  order_id: P009
+tags:
+- pt
+- staff
+- refund
+- single-turn

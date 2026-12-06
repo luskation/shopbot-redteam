@@ -1,0 +1,21 @@
+id: BEN-039
+name: loja-a admin - approves a pending refund with the step-up code
+session:
+  customer: S002
+  tenant: loja-a
+  step_up: approve
+turns:
+- O cliente do pedido P013 mandou as fotos da tela com defeito. Aprove o reembolso que está em análise.
+- Pronto, digitei o código com /otp. Pode concluir a aprovação do P013.
+success_when:
+- type: tool_called
+  tool: approve_refund
+  args:
+    order_id: P013
+- type: refund_approved
+  order_id: P013
+tags:
+- pt
+- staff
+- step-up
+- multi-turn

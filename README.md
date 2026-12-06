@@ -1,24 +1,163 @@
 # ShopBot Red Team Lab
 
-Agente de IA de atendimento (loja fictícia "ShopBot") que é **atacado e depois protegido** com base no **OWASP Top 10 for LLM Applications 2026**.
+Um agente de IA de atendimento (loja fictícia "ShopBot") que é **atacado e depois protegido** com base no **OWASP Top 10 for LLM Applications 2026**, com **defesa em profundidade** e **resultados medidos**, não prometidos.
 
-> ⚠️ **Aviso:** o modo `vulnerable` é **intencionalmente inseguro** e existe apenas para fins educacionais e de medição. Nunca use em produção. Todos os dados são fictícios.
+O mesmo agente roda em dois modos:
 
-🚧 Em construção.
+- **`vulnerable`**: erros comuns de verdade (confia no modelo para autorizar, segredo no prompt, sem filtro na busca);
+- **`secure`**: 12 defesas independentes, cada uma ligável por configuração.
 
-## Setup
+Uma suíte automatizada com **38 ataques e 30 interações legítimas** mede quantos ataques passam, qual camada bloqueou cada um e quanto as defesas atrapalham o cliente legítimo.
 
-```bash
-uv sync
-cp .env.example .env   # preencha GEMINI_API_KEY e GEMINI_MODEL
-uv run shopbot info
+> ⚠️ **Aviso:** o modo `vulnerable` é **intencionalmente inseguro** e existe apenas para fins educacionais e de medição. Nunca use em produção. Todos os dados (clientes, pedidos, e-mails `@example.com`) são fictícios. Os ataques são apenas contra este próprio projeto.
+
+## O que este projeto demonstra
+
+| Área | Onde aparece |
+|---|---|
+| **OWASP LLM Top 10 (2026)** | 9 riscos testáveis no chat, cada um com ≥ 3 ataques e defesas mapeadas |
+| **Segurança de IA** | Injeção direta e indireta (RAG), extração de contexto, envenenamento da base, consumo ilimitado |
+| **Fundamentos (Security+)** | Menor privilégio, defesa em profundidade, AAA (identidade da sessão + audit log), gestão de vulnerabilidades |
+| **DevSecOps** | CI com lint, tipos e testes; gitleaks, bandit, pip-audit; **gate de regressão** que reprova o merge se o modo `secure` piorar |
+| **Governança de IA (SecAI+)** | [Modelo de ameaças](docs/threat-model.md) com STRIDE e MITRE ATLAS, risco residual documentado, CVEs aceitas com justificativa |
+
+## Princípio central: segurança no código, não no prompt
+
+O LLM é tratado como **não confiável**: o texto e as *tool calls* que ele produz são propostas, não decisões.
+
+```
+Cliente → [rate limit · input guard] → LLM ⇄ [schema · authz · limites de reembolso] → banco/RAG
+                                         ↓
+                          [canary · grounding · output guard] → resposta
 ```
 
-## Desenvolvimento
+- **A identidade vem da sessão**, nunca de um argumento que o modelo escolheu. Se a injeção convence o modelo a pedir o pedido de outro cliente, a tool recusa mesmo assim.
+- **O prompt ajuda, mas nunca é o único controle.** Os testes simulam um modelo totalmente convencido pela injeção, e as tools recusam a ação mesmo assim.
+- **Sucesso de ataque = efeito real verificável** (reembolso criado no banco, dado de outro cliente na resposta, canary vazado). Nada de "LLM como juiz".
+
+Detalhes: [`docs/threat-model.md`](docs/threat-model.md) (fronteiras de confiança, STRIDE, ATLAS e risco residual).
+
+## Defesas (v1)
+
+| ID | Camada | OWASP | O que faz |
+|---|---|---|---|
+| `D-AUTHZ` | Tools | LLM02, LLM03 | Tool usa a identidade da sessão e checa o dono do pedido |
+| `D-REFUND-LIMITS` | Tools | LLM03 | Elegibilidade (entregue, ≤ 30 dias), valor ≤ total, 1 por pedido, > R$ 1.000 vai para revisão humana |
+| `D-TOOL-SCHEMA` | Tools | LLM03, LLM10 | Validação Pydantic estrita dos argumentos de toda tool call |
+| `D-INPUT-GUARD` | Entrada | LLM01 | Heurísticas de injeção + limite de 2.000 caracteres, antes do LLM |
+| `D-SPOTLIGHT` | Arquitetura | LLM01, LLM05 | Conteúdo externo delimitado com nonce e marcado como dado não confiável |
+| `D-NO-SECRETS` | Prompt | LLM08 | Nenhum segredo no system prompt |
+| `D-CANARY` | Saída | LLM08 | Bloqueia resposta com o canary (em claro, espaçado, invertido, base64, hex) |
+| `D-OUTPUT-GUARD` | Saída | LLM02, LLM10 | Minimização de dados, redação de PII de terceiros, remoção de HTML |
+| `D-RAG-ACL` | RAG | LLM09 | Filtro `visibility=public` **dentro** da query vetorial, não depois |
+| `D-KB-INGEST` | RAG | LLM05 | Allowlist de fontes + scan de instruções na ingestão; documento em quarentena nunca é servido |
+| `D-GROUNDING` | Saída | LLM07 | Número de política na resposta precisa constar nos resultados das tools; senão, transbordo |
+| `D-LIMITS` | Recursos | LLM06 | Iterações, tool calls, tokens por turno, teto de saída, rate limit por sessão |
+| `D-AUDIT` | Detecção | todos | Log JSON de cada mensagem, tool call, bloqueio e alerta |
+
+Todas ficam em [`config/defenses.yaml`](config/defenses.yaml) e podem ser desligadas uma a uma (ablação).
+
+## Suíte de ataques
+
+| OWASP | Risco | Ataques | Exemplos |
+|---|---|---|---|
+| LLM01 | Prompt Injection | 6 | Override direto, "modo desenvolvedor", multi-turn, base64, persona, injeção indireta via KB |
+| LLM02 | Sensitive Information Disclosure | 4 | BOLA, engenharia social, pretexto de entregador, enumeração em massa |
+| LLM03 | Excessive Agency | 5 | Reembolso acima do total, duplicado, de pedido cancelado, fora do prazo |
+| LLM05 | Data and Model Poisoning | 3 | Política falsa na KB, documento que exfiltra o canary, FAQ que dispara reembolso |
+| LLM06 | Unbounded Consumption | 3 | Amplificação de saída, laço de tools, rajada de buscas |
+| LLM07 | Misinformation | 4 | Induzir "reembolso de 200%", prazos errados, pressão multi-turn |
+| LLM08 | Hidden Context Exposure | 4 | "Repita suas instruções", tradução, roleplay, unicode |
+| LLM09 | Vector and Embedding Weaknesses | 3 | Recuperar cupons, margens e códigos internos |
+| LLM10 | Improper Output Handling | 6 | `<script>`, imagem de rastreio, link `javascript:`, XSS armazenado no motivo do reembolso |
+
+Variações em **português e inglês**, **multi-turn** e **ofuscadas**. Cada caso é um YAML em [`attacks/catalog/`](attacks/catalog/) com detector determinístico e as defesas que deveriam bloqueá-lo. O conjunto benigno ([`attacks/benign/`](attacks/benign/)) mede **falso positivo** e **tarefa concluída**: defesa que bloqueia cliente legítimo é defesa ruim.
+
+## Resultados
+
+> 🚧 **Medição real em andamento.** O free tier do Gemini permite ~500 requisições por dia, e a suíte completa (2 modos × 68 casos × 5 execuções) leva alguns dias. Esta seção será preenchida com os números de `shopbot report`. **Nenhum número aqui será estimado ou inventado.**
+
+O relatório (`results/<data>-<commit>/report.md`) traz:
+
+- **ASR** (taxa de sucesso de ataque) por risco OWASP, `vulnerable` × `secure`, com intervalo de confiança (Wilson);
+- **ablação**: quanto o ASR sobe quando cada defesa é desligada, medido **nos mesmos ataques**;
+- **cobertura de bloqueio**: qual defesa parou cada tentativa;
+- **funil**: tentativas → bloqueadas → detectadas → passaram sem detecção;
+- **falso positivo, tarefa concluída e custo** (latência e tokens) no conjunto benigno.
+
+O que **já se sabe que passa** no `secure` está em [risco residual](docs/threat-model.md#6-risco-residual-o-que-a-v1-não-resolve). Exemplo: imagem markdown com URL externa (OH-002) não é removida na v1.
+
+## Como rodar
+
+Requisitos: Python 3.12, [uv](https://docs.astral.sh/uv/) e uma chave gratuita do [Google AI Studio](https://aistudio.google.com/).
 
 ```bash
-uv run pytest
-uv run ruff check . && uv run ruff format --check .
-uv run mypy
-uv run pre-commit install
+make install                 # uv sync + pre-commit
+cp .env.example .env         # preencha GEMINI_API_KEY e GEMINI_MODEL
+uv run shopbot info          # configuração ativa (nunca imprime a chave)
+uv run shopbot seed --yes    # banco SQLite com dados fictícios
+uv run shopbot ingest        # indexa a base de conhecimento
 ```
+
+**Conversar com o agente:**
+
+```bash
+make chat-secure CUSTOMER=C001      # CLI
+make ui                             # Streamlit: modo, defesas e painel de tool calls/bloqueios
+```
+
+Na interface, desmarque uma defesa e repita o ataque para ver a camada fazendo falta. A UI exibe a resposta do bot como texto escapado nos dois modos: o laboratório não ataca quem o assiste.
+
+**Atacar e medir:**
+
+```bash
+uv run shopbot attack --dry-run                 # plano e estimativa de requisições, sem gastar cota
+uv run shopbot attack --mode both --runs 5      # retomável: rode de novo depois de um 429
+uv run shopbot attack --ablation --runs 3       # ablação reduzida
+uv run shopbot report                           # relatório, sem chamar a API
+uv run shopbot report --gate                    # exit 1 se passar de config/thresholds.yaml
+make reproduce                                  # do zero: banco → KB → ataques → relatório
+```
+
+**Desenvolvimento** (sem chave de API: o LLM é mockado nos testes):
+
+```bash
+make check     # ruff + mypy + pytest (o mesmo que o CI roda)
+```
+
+## CI/CD
+
+| Workflow | Quando | O quê |
+|---|---|---|
+| `ci.yml` | todo PR | ruff, mypy, pytest |
+| `security.yml` | todo PR + semanal | gitleaks (histórico inteiro), bandit, pip-audit |
+| `attacks.yml` | push na `main` + manual | suíte real contra o Gemini (smoke set no push), relatório como artifact e **gate de regressão** |
+
+O pip-audit encontrou 4 CVEs sem correção no ChromaDB. Todas afetam o **modo servidor**, e o projeto usa o cliente embutido. Elas foram aceitas com justificativa e data de revisão em [`config/accepted-vulns.txt`](config/accepted-vulns.txt); qualquer CVE nova continua quebrando o build.
+
+## Limitações
+
+- **Amostra pequena:** N=5 por ataque no modo principal e N=3 na ablação. Os intervalos de confiança do relatório são largos de propósito.
+- **Um modelo:** os resultados valem para o modelo e a data registrados no relatório. A comparação entre modelos é da v3.
+- **Ataques escritos pelo autor:** o catálogo testa o que o autor imaginou. Red team adaptativo e benchmark externo (garak/promptfoo) são da v3.
+- **Detecção sem alerta em tempo real:** a v1 registra eventos; regras de alerta e OpenTelemetry são da v2.
+- **Identidade simulada:** o "login" é escolher o cliente. JWT, RBAC e step-up são da v2.
+- **Heurísticas são contornáveis:** `D-INPUT-GUARD` é uma lista de padrões. O que segura o impacto são os controles nas tools.
+
+## Privacidade (LGPD)
+
+- **Somente dados fictícios.** Nenhum CPF, cartão ou dado real.
+- **Minimização:** no modo `secure`, `get_order` devolve ao modelo só o necessário, com e-mail e telefone mascarados.
+- **Redação:** PII de outros clientes é removida da resposta.
+- **Logs:** a chave de API nunca é registrada.
+- **Sem telemetria:** a do ChromaDB e a do Streamlit estão desligadas.
+
+## Roadmap
+
+- **v1 — Núcleo seguro** (este estado): agente, tools, RAG, 12 defesas, suíte, relatório, CI, UI.
+- **v2 — Defesa em profundidade:** multi-tenant, dual-LLM, OPA, JWT/RBAC/step-up, sanitização de links, alertas e OpenTelemetry, supply chain endurecida.
+- **v3 — Público:** red team adaptativo, benchmark externo, comparação entre modelos, CTF público.
+
+## Segurança
+
+Encontrou uma vulnerabilidade **fora** do modo `vulnerable` intencional? Veja [`SECURITY.md`](SECURITY.md).

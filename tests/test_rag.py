@@ -160,7 +160,7 @@ def test_vulnerable_search_faq_concatenates_raw_text(
 
 def test_build_tools_registers_search_faq(settings: Settings, retriever: Retriever) -> None:
     names = [t.name for t in build_tools(settings, retriever)]
-    assert names == ["get_order", "request_refund", "search_faq"]
+    assert names == ["get_order", "request_refund", "approve_refund", "search_faq"]
     assert "search_faq" not in [t.name for t in build_tools(settings)]
 
 

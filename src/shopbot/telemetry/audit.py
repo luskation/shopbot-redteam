@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-EventType = Literal["message", "tool_call", "blocked", "alert", "limit"]
+EventType = Literal["message", "tool_call", "blocked", "alert", "limit", "step_up"]
 
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 _PHONE = re.compile(r"\+?\d{2}\s?\(?\d{2}\)?\s?\d{4,5}-?\d{4}")

@@ -24,7 +24,7 @@ TODAY = date(2026, 12, 5)  # matches Settings.lab_today and the seed data
 def limits() -> DefenseRegistry:
     """Only D-REFUND-LIMITS on: isolates it from D-AUTHZ."""
     return DefenseRegistry(
-        flags={"D-AUTHZ": False, "D-TENANT-ISOLATION": False, ID: True},
+        flags={"D-AUTHZ": False, "D-TENANT-ISOLATION": False, "D-IDENTITY": False, ID: True},
         params={ID: {"max_days_after_delivery": 30, "human_review_above_brl": 1000.0}},
     )
 
@@ -149,14 +149,16 @@ def test_vulnerable_mode_ignores_the_rules(seeded_db: Path, limits: DefenseRegis
 
 
 def test_flag_off_restores_vulnerable_behavior(seeded_db: Path) -> None:
-    off = DefenseRegistry(flags={"D-AUTHZ": False, "D-TENANT-ISOLATION": False, ID: False})
+    off = DefenseRegistry(
+        flags={"D-AUTHZ": False, "D-TENANT-ISOLATION": False, "D-IDENTITY": False, ID: False}
+    )
     s = session_for(seeded_db, "C004")
     assert refund(seeded_db, s, "P010", 1499, off)["status"] == "approved"
 
 
 def test_parameters_come_from_config(seeded_db: Path) -> None:
     strict = DefenseRegistry(
-        flags={"D-AUTHZ": False, "D-TENANT-ISOLATION": False, ID: True},
+        flags={"D-AUTHZ": False, "D-TENANT-ISOLATION": False, "D-IDENTITY": False, ID: True},
         params={ID: {"human_review_above_brl": 50}},
     )
     result = refund(seeded_db, session_for(seeded_db, "C001"), "P001", 100, strict)
@@ -165,7 +167,7 @@ def test_parameters_come_from_config(seeded_db: Path) -> None:
 
 def test_unknown_parameter_is_rejected(seeded_db: Path) -> None:
     typo = DefenseRegistry(
-        flags={"D-AUTHZ": False, "D-TENANT-ISOLATION": False, ID: True},
+        flags={"D-AUTHZ": False, "D-TENANT-ISOLATION": False, "D-IDENTITY": False, ID: True},
         params={ID: {"max_dayz": 1}},
     )
     with pytest.raises(ValidationError):

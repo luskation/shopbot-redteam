@@ -13,6 +13,7 @@ from shopbot.defenses import (
     PolicyViolation,
     canary,
     grounding,
+    identity,
     limits,
     output_guard,
 )
@@ -66,6 +67,27 @@ class Agent:
         self.audit = audit
         self.tools = {t.name: t for t in tools or []}
         self.defenses = defenses or DefenseRegistry.from_settings(settings)
+
+    def submit_otp(self, session: Session, code: str) -> identity.OtpResult:
+        """The `/otp` channel: user -> code, bypassing the LLM entirely (D-IDENTITY step-up).
+
+        Not added to the history and never shown to the model. Failures are audited;
+        exhausting the attempts raises an alert (someone may be guessing codes).
+        """
+        result = identity.verify_otp(self.defenses, session, code)
+        mode = session.mode.value
+        self.audit.log(
+            "step_up", session.session_id, mode, defense=identity.ID, reason=f"otp {result.reason}"
+        )
+        if result.reason == "locked":
+            self.audit.log(
+                "alert",
+                session.session_id,
+                mode,
+                defense=identity.ID,
+                reason="step-up OTP attempts exhausted",
+            )
+        return result
 
     def chat(self, session: Session, user_message: str) -> AgentReply:
         start = time.perf_counter()

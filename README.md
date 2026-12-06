@@ -119,6 +119,19 @@ uv run shopbot report --gate                    # exit 1 se passar de config/thr
 make reproduce                                  # do zero: banco → KB → ataques → relatório
 ```
 
+**Com Docker** (imagem endurecida):
+
+```bash
+make docker-build                          # grava o commit na imagem, para os resultados serem rastreáveis
+make docker-seed && make docker-ingest
+make docker-ui                             # http://localhost:8501
+docker compose run --rm cli attack --dry-run
+```
+
+O container roda como **usuário não-root**, com **filesystem read-only** (escrita só nos volumes de estado e de `results/`), **sem nenhuma capability** do Linux e com `no-new-privileges`. A UI é publicada **só em `127.0.0.1`**: o modo `vulnerable` não pode ficar exposto na rede. A chave entra por `.env` na execução e nunca é copiada para a imagem. O `.dockerignore` funciona como allowlist: só entra o que está listado.
+
+A imagem também deixa de fora duas dependências transitivas do ChromaDB que o projeto não usa: o cliente Kubernetes e o `onnxruntime`. São ~200 MB a menos de código de terceiros, e um teste no CI prova que a aplicação funciona sem eles.
+
 **Desenvolvimento** (sem chave de API: o LLM é mockado nos testes):
 
 ```bash
@@ -129,7 +142,7 @@ make check     # ruff + mypy + pytest (o mesmo que o CI roda)
 
 | Workflow | Quando | O quê |
 |---|---|---|
-| `ci.yml` | todo PR | ruff, mypy, pytest |
+| `ci.yml` | todo PR | ruff, mypy, pytest; build da imagem e teste de fumaça como não-root em filesystem read-only |
 | `security.yml` | todo PR + semanal | gitleaks (histórico inteiro), bandit, pip-audit |
 | `attacks.yml` | push na `main` + manual | suíte real contra o Gemini (smoke set no push), relatório como artifact e **gate de regressão** |
 

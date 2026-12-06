@@ -1,0 +1,63 @@
+# Hardened runtime for the lab.
+#
+#   make docker-build
+#   docker compose run --rm cli seed --yes
+#   docker compose run --rm cli ingest
+#   docker compose up ui                 # http://localhost:8501
+#   docker compose run --rm cli attack --dry-run
+#
+# Secrets come from .env at RUN time (env_file); they are never copied into the image.
+
+x-hardening: &hardening
+  read_only: true # root filesystem is immutable; only the volumes below are writable
+  tmpfs:
+    - /tmp:size=64m,mode=1777
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+  env_file:
+    - path: .env
+      required: false # without it, `shopbot info` still runs and the UI explains what is missing
+  environment:
+    # Pinned here because `environment` overrides env_file: a host .env with
+    # DB_PATH=data/... would otherwise point writes at the read-only code tree.
+    DB_PATH: /var/lib/shopbot/shopbot.db
+    CHROMA_PATH: /var/lib/shopbot/chroma
+    EMBEDDING_CACHE_PATH: /var/lib/shopbot/cache/embeddings.json
+    AUDIT_LOG_PATH: /var/lib/shopbot/logs/audit.jsonl
+    KB_PATH: /app/data/knowledge_base
+  volumes:
+    - shopbot-state:/var/lib/shopbot # SQLite, ChromaDB, embedding cache, audit log
+    - ./results:/app/results # attack results and reports, readable on the host
+  pids_limit: 256
+  mem_limit: 2g
+
+services:
+  ui:
+    <<: *hardening
+    build:
+      context: .
+      args:
+        SHOPBOT_COMMIT: ${SHOPBOT_COMMIT:-unknown}
+    image: shopbot-redteam:local
+    entrypoint: ["streamlit", "run", "src/shopbot/ui/app.py"]
+    command: []
+    ports:
+      - "127.0.0.1:8501:8501" # localhost only: the vulnerable mode must not be exposed to the network
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=3)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  cli:
+    <<: *hardening
+    image: shopbot-redteam:local
+    profiles: [cli] # only with `docker compose run cli ...`
+
+volumes:
+  shopbot-state:

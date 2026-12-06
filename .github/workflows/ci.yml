@@ -32,3 +32,22 @@ jobs:
         run: uv run mypy
       - name: Pytest
         run: uv run pytest
+
+  container:
+    name: container build + hardening smoke (no API key)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build image
+        run: SHOPBOT_COMMIT=$(git rev-parse --short HEAD) docker compose build ui
+      - name: Smoke test as non-root on a read-only filesystem
+        run: |
+          docker compose run --rm \
+            -v "$PWD/tests/container_smoke.py:/smoke/container_smoke.py:ro" \
+            --entrypoint python cli /smoke/container_smoke.py
+      - name: Writes outside the volumes must fail
+        run: |
+          if docker compose run --rm --entrypoint sh cli -c 'touch /app/src/pwned'; then
+            echo "::error::root filesystem is writable"; exit 1
+          fi

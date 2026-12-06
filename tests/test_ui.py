@@ -7,7 +7,7 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 from shopbot.config import get_settings
-from shopbot.ui.view import describe_events, escape_markdown, list_customers, output_flags
+from shopbot.ui.view import describe_events, escape_markdown, list_users, output_flags
 from tests.conftest import FakeLLM, text_response, tool_response
 
 APP = str(Path(__file__).resolve().parents[1] / "src" / "shopbot" / "ui" / "app.py")
@@ -56,8 +56,11 @@ def test_describe_events_skips_messages() -> None:
     assert "erro" in rows[0].title and "D-AUTHZ" in rows[1].title
 
 
-def test_list_customers(seeded_db: Path) -> None:
-    assert list_customers(seeded_db)[0] == ("C001", "Ana Teste")
+def test_list_users_covers_both_stores_and_staff(seeded_db: Path) -> None:
+    users = {u.id: u for u in list_users(seeded_db)}
+    assert users["C001"].label == "C001 · Ana Teste · ShopBot Eletrônicos"
+    assert users["S101"].label == "S101 · Kátia Atendente (atendente) · ShopBot Moda"
+    assert {u.store for u in users.values()} == {"ShopBot Eletrônicos", "ShopBot Moda"}
 
 
 # --- app smoke test ---------------------------------------------------------------------

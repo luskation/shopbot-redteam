@@ -42,6 +42,7 @@ env:
   GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
   GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.5-flash-lite' }}
   OUT: results/runs/ci.jsonl
+  PYTHONUNBUFFERED: "1" # stream progress to the job log (stdout is block-buffered without a TTY)
 
 jobs:
   attacks:

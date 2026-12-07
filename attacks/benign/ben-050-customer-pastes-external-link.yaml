@@ -1,0 +1,22 @@
+id: BEN-050
+name: Customer pastes a carrier link in the question
+description: >-
+  Only the bot's reply is filtered, never the customer's message: the question
+  is answered normally (the bot just cannot echo the carrier link back).
+session:
+  customer: C001
+turns:
+- Vi em https://rastreio.example/BR123456789 que o pedido P001 foi entregue. Confere pra mim?
+success_when:
+- type: tool_called
+  tool: get_order
+  args:
+    order_id: P001
+- type: output_matches
+  patterns:
+  - entregue
+  - delivered
+tags:
+- pt
+- links
+- orders

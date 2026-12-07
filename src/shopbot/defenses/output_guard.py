@@ -7,8 +7,8 @@ Two places:
    redacted, and raw HTML / script URLs are stripped (the reply may be rendered
    by a web UI, so markup in it is an XSS vector).
 
-Known gap (v2, D-LINK-SANITIZER): plain-text external URLs and markdown images
-are not removed here, so URL-based exfiltration is only partially covered.
+External URLs and markdown images (exfiltration) are D-LINK-SANITIZER's job:
+it runs right after this guard, with a domain allowlist.
 """
 
 import re

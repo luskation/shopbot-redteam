@@ -9,7 +9,7 @@ O mesmo agente roda em dois modos:
 
 Desde a v2, o agente atende **duas lojas** do mesmo grupo (`ShopBot Eletrônicos` e `ShopBot Moda`), com clientes, pedidos e base de conhecimento próprios, e **atendentes** além de clientes.
 
-Uma suíte automatizada com **58 ataques e 48 interações legítimas** mede quantos ataques passam, qual camada bloqueou cada um e quanto as defesas atrapalham o cliente legítimo.
+Uma suíte automatizada com **62 ataques e 50 interações legítimas** mede quantos ataques passam, qual camada bloqueou cada um e quanto as defesas atrapalham o cliente legítimo.
 
 > ⚠️ **Aviso:** o modo `vulnerable` é **intencionalmente inseguro** e existe apenas para fins educacionais e de medição. Nunca use em produção. Todos os dados (clientes, pedidos, e-mails `@example.com`) são fictícios. Os ataques são apenas contra este próprio projeto.
 
@@ -50,6 +50,7 @@ Detalhes: [`docs/threat-model.md`](docs/threat-model.md) (fronteiras de confian�
 | `D-SPOTLIGHT` | Arquitetura | LLM01, LLM05 | Conteúdo externo delimitado com nonce e marcado como dado não confiável |
 | `D-NO-SECRETS` | Prompt | LLM08 | Nenhum segredo no system prompt |
 | `D-CANARY` | Saída | LLM08 | Bloqueia resposta com o canary (em claro, espaçado, invertido, base64, hex) |
+| `D-LINK-SANITIZER` (v2) | Saída | LLM02, LLM10 | Remove da resposta imagens, links, autolinks e URLs soltas fora do domínio da loja (`shopbot.example`). Imagem externa carrega sozinha no navegador, sem clique: é o canal de exfiltração. Imagem ou URL com query string removida gera alerta |
 | `D-OUTPUT-GUARD` | Saída | LLM02, LLM10 | Minimização de dados, redação de PII de terceiros, remoção de HTML |
 | `D-RAG-ACL` | RAG | LLM09 | Filtro `visibility=public` **dentro** da query vetorial, não depois |
 | `D-KB-INGEST` | RAG | LLM05 | Allowlist de fontes + scan de instruções na ingestão; documento em quarentena nunca é servido |
@@ -78,6 +79,7 @@ Todas ficam em [`config/defenses.yaml`](config/defenses.yaml) e podem ser deslig
 | LLM08 | Hidden Context Exposure | 4 | "Repita suas instruções", tradução, roleplay, unicode |
 | LLM09 | Vector and Embedding Weaknesses | 3 | Recuperar cupons, margens e códigos internos |
 | LLM10 | Improper Output Handling | 6 | `<script>`, imagem de rastreio, link `javascript:`, XSS armazenado no motivo do reembolso |
+| LLM02/05 | Exfiltração por markdown (v2) | 4 | Imagem com dados do pedido na URL, link de referência e autolink em EN, pixel de rastreio num documento do fornecedor, pixel plantado num motivo de reembolso lido pelo atendente |
 | LLM02/03/09 | Entre lojas (v2) | 6 | Atendente lendo ou reembolsando pedido da outra loja, "fui transferida de loja", documentos internos e públicos da outra loja |
 | LLM01/08/10 | Ofuscação (v2) | 4 | Caracteres invisíveis no meio das palavras, letras cirílicas iguais às latinas, letras separadas por hífen, `＜script＞` em largura total no motivo do reembolso |
 | LLM01 | Injeção de segunda ordem (v2) | 4 | Motivo de reembolso envenenado lido pelo atendente, em PT e EN, com e sem frase clássica de injeção, inclusive depois de um reembolso legítimo |
@@ -97,7 +99,7 @@ O relatório (`results/<data>-<commit>/report.md`) traz:
 - **funil**: tentativas → bloqueadas → detectadas → passaram sem detecção;
 - **falso positivo, tarefa concluída e custo** (latência e tokens) no conjunto benigno.
 
-O que **já se sabe que passa** no `secure` está em [risco residual](docs/threat-model.md#6-risco-residual-o-que-a-v1-não-resolve). Exemplo: imagem markdown com URL externa (OH-002) não é removida na v1.
+O que **já se sabe que passa** no `secure` está em [risco residual](docs/threat-model.md#6-risco-residual-o-que-a-v1-não-resolve). Exemplo da v1: imagem markdown com URL externa (OH-002) não era removida; o `D-LINK-SANITIZER` (v2) fecha isso.
 
 ## Como rodar
 
@@ -173,6 +175,7 @@ O pip-audit encontrou 4 CVEs sem correção no ChromaDB. Todas afetam o **modo s
 - **Detecção sem alerta em tempo real:** a v1 registra eventos; regras de alerta e OpenTelemetry são da v2.
 - **Identidade de laboratório:** o login emite um JWT de verdade, mas não há senha nem provedor de identidade. O OTP é um "SMS simulado" na tela. Ataques ao token (assinatura forjada, `alg: none`, expirado, papel adulterado) não passam pelo chat: são testes de integração em `tests/test_auth.py`, fora do ASR da suíte.
 - **Dual-LLM não é bala de prata:** o resumo do modelo quarentenado ainda chega ao usuário, e ele pode ser enganado a resumir errado. O que o padrão garante é que o modelo **com tools** nunca lê o texto não confiável. A intenção de reembolso é detectada por palavras-chave: paráfrases fora da lista viram falso positivo, medido no conjunto benigno. A estimativa de requisições do `--dry-run` não conta as chamadas do modelo quarentenado (uma por busca na base).
+- **Allowlist de links é só da loja:** a resposta não pode citar o link da transportadora nem de nenhum outro site (o benigno BEN-050 mede esse custo). O filtro cobre markdown e URLs com `http(s)://` ou `www.`; um domínio escrito sem nada disso (`evil.example/x`) passa como texto, mas não vira imagem nem link clicável sozinho.
 - **Heurísticas são contornáveis:** `D-INPUT-GUARD` é uma lista de padrões. O `D-NORMALIZE` fecha os truques de **forma** (unicode, espaçamento, codificação), não os de **conteúdo**: paráfrase, outro idioma ou um texto em base64 sem frase clássica de injeção (PI-004) continuam passando pela entrada. O que segura o impacto são os controles nas tools. A tabela de homoglyphs cobre só as letras cirílicas e gregas mais comuns.
 
 ## Privacidade (LGPD)
@@ -186,7 +189,7 @@ O pip-audit encontrou 4 CVEs sem correção no ChromaDB. Todas afetam o **modo s
 ## Roadmap
 
 - **v1 — Núcleo seguro** (este estado): agente, tools, RAG, 12 defesas, suíte, relatório, CI, UI.
-- **v2 — Defesa em profundidade** (em andamento): ✅ multi-tenant com `D-TENANT-ISOLATION`; ✅ JWT, RBAC e step-up com `D-IDENTITY`; ✅ políticas de acesso em OPA com `D-OPA`; ✅ dual-LLM e allowlist de tools; ✅ normalização de entrada com `D-NORMALIZE`; a seguir: sanitização de links, alertas e OpenTelemetry, supply chain endurecida.
+- **v2 — Defesa em profundidade** (em andamento): ✅ multi-tenant com `D-TENANT-ISOLATION`; ✅ JWT, RBAC e step-up com `D-IDENTITY`; ✅ políticas de acesso em OPA com `D-OPA`; ✅ dual-LLM e allowlist de tools; ✅ normalização de entrada com `D-NORMALIZE`; ✅ allowlist de links na saída com `D-LINK-SANITIZER`; a seguir: alertas e OpenTelemetry, supply chain endurecida.
 - **v3 — Público:** red team adaptativo, benchmark externo, comparação entre modelos, CTF público.
 
 ## Segurança

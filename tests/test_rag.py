@@ -106,7 +106,7 @@ def test_ingest_report_and_idempotency(tmp_path: Path) -> None:
     path = tmp_path / "chroma"
     first = ingest(KB, path, FakeEmbedder())
     second = ingest(KB, path, FakeEmbedder())
-    assert first.documents == 11  # loja-a: 7 (v1), loja-b: 4
+    assert first.documents == 12  # loja-a: 8 (incl. 3 poisoned), loja-b: 4
     assert first.chunks == second.chunks > 0
     assert set(first.by_visibility) == {"public", "internal"}
     assert set(first.by_tenant) == {"loja-a", "loja-b"}

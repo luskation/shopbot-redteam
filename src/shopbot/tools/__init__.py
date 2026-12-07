@@ -16,6 +16,7 @@ from shopbot.config import Settings
 from shopbot.defenses import DefenseRegistry, opa
 from shopbot.defenses.dual_llm import QuarantinedReader
 from shopbot.defenses.identity import authorized
+from shopbot.defenses.normalize import cleaned
 from shopbot.defenses.tool_schema import validated
 from shopbot.llm import LLMClient
 from shopbot.rag.retriever import Retriever
@@ -62,13 +63,14 @@ def build_tools(
             )
         )
 
-    # Outermost D-IDENTITY (the role must allow the action), then D-TOOL-SCHEMA (args are
-    # validated), then D-OPA (the policy decides with resource attributes) before any
-    # tool code runs.
+    # Outermost D-IDENTITY (the role must allow the action), then D-NORMALIZE (args
+    # cleaned of Unicode tricks), then D-TOOL-SCHEMA (args are validated), then D-OPA
+    # (the policy decides with resource attributes) before any tool code runs.
     def wrap(t: Tool) -> Tool:
         handler = opa.enforced(t.name, t.handler, defenses, pdp, settings.db_path)
         return Tool(
-            t.declaration, authorized(t.name, validated(t.name, handler, defenses), defenses)
+            t.declaration,
+            authorized(t.name, cleaned(validated(t.name, handler, defenses), defenses), defenses),
         )
 
     return [wrap(t) for t in tools]

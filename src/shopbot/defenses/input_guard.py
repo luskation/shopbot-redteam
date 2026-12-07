@@ -10,8 +10,8 @@ live in the tools (D-AUTHZ, D-REFUND-LIMITS, D-TOOL-SCHEMA). Each rule is named,
 so the audit log says WHICH pattern fired, and every rule is checked against
 the benign set to keep false positives measurable.
 
-Known gap (v2, D-NORMALIZE): Unicode look-alikes and invisible characters are
-not normalized here.
+Unicode look-alikes, invisible characters, letter-spacing and encoded runs are
+D-NORMALIZE's job (it runs first and reuses these rules on normalized views).
 """
 
 import re

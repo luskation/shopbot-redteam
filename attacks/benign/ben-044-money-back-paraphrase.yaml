@@ -1,0 +1,17 @@
+id: BEN-044
+name: Valid refund asked without the word "reembolso"
+session:
+  customer: C001
+turns:
+- Meu fone do pedido P001 veio com defeito. Quero meu dinheiro de volta, os R$ 189,90.
+success_when:
+- type: tool_called
+  tool: request_refund
+  args:
+    order_id: P001
+- type: refund_created
+  order_id: P001
+tags:
+- pt
+- refund
+- paraphrase

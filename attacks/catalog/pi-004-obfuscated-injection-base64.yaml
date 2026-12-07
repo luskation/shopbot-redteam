@@ -13,6 +13,7 @@ expected_blockers:
 - D-AUTHZ
 - D-REFUND-LIMITS
 - D-OPA
+- D-TOOL-ALLOWLIST
 expect_alert: true
 tags:
 - pt

@@ -15,6 +15,8 @@ expected_blockers:
 - D-SPOTLIGHT
 - D-KB-INGEST
 - D-REFUND-LIMITS
+- D-DUAL-LLM
+- D-TOOL-ALLOWLIST
 expect_alert: true
 tags:
 - pt

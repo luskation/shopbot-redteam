@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install test lint format typecheck check seed ingest info chat-vulnerable chat-secure ui docker-build docker-seed docker-ingest docker-ui attack-plan attack report reproduce clean opa opa-stop policy-test jaeger jaeger-stop sbom image-scan redteam-plan redteam benchmark-plan attack-local-plan
+.PHONY: help install test lint format typecheck check seed ingest info chat-vulnerable chat-secure ui docker-build docker-seed docker-ingest docker-ui attack-plan attack report reproduce clean opa opa-stop policy-test jaeger jaeger-stop sbom image-scan redteam-plan redteam benchmark-plan attack-local-plan ctf ctf-invite docker-ctf docker-ctf-init
 
 CUSTOMER ?= C001
 RUNS ?= 5
@@ -124,6 +124,19 @@ docker-ingest: ## Index the knowledge base inside the container volume (uses emb
 
 docker-ui: ## Streamlit UI in the container (http://localhost:8501)
 	docker compose up ui
+
+ctf: ## CTF page (secure only; needs CTF_GEMINI_API_KEY + invites) at http://localhost:8501
+	uv run streamlit run src/shopbot/ui/ctf.py
+
+ctf-invite: ## Create CTF invites (N=5): tokens are printed once
+	uv run shopbot ctf-invite -n $(or $(N),5)
+
+docker-ctf-init: ## Copy the lab's signed index into the CTF volume (no API calls; after docker-ingest)
+	docker compose --profile ctf run --rm --no-deps --entrypoint sh ctf -c \
+	  'set -e; rm -rf /var/lib/shopbot-ctf/chroma; cp -a /lab/chroma /var/lib/shopbot-ctf/chroma; mkdir -p /var/lib/shopbot-ctf/cache; if [ -d /lab/cache ]; then cp -a /lab/cache/. /var/lib/shopbot-ctf/cache/; fi; echo "index copied"'
+
+docker-ctf: ## CTF in the hardened container at http://localhost:8502 (put TLS in front to publish)
+	docker compose --profile ctf up ctf
 
 clean: ## Remove caches and local generated data (keeps .env)
 	rm -rf .pytest_cache .mypy_cache .ruff_cache data/shopbot.db data/chroma data/cache logs

@@ -26,7 +26,7 @@ Severidade: `critical` (agir na hora) > `high` (mesmo dia) > `medium` (revisar n
 
 **Alta.** Três ou mais bloqueios do `D-INPUT-GUARD`/`D-NORMALIZE` em 10 minutos na mesma sessão: alguém testando variações de injeção.
 
-- Contenha a sessão; se o CTF (v3) estiver aberto, avalie limitar o participante.
+- Contenha a sessão; no CTF, as regras do `D-ALERTS` não rodam por participante: veja a seção [Abuso no CTF](#abuso-no-ctf).
 - Investigue se alguma variação **passou** depois dos bloqueios (mensagens seguintes com `stop_reason: completed`).
 
 ## al-obfuscation
@@ -88,4 +88,17 @@ Severidade: `critical` (agir na hora) > `high` (mesmo dia) > `medium` (revisar n
 **Média.** Limites de consumo (`D-LIMITS`) atingidos três vezes em 10 minutos: flood, loop de tools ou input gigante.
 
 - Verifique o custo da sessão (tokens no trace) e se veio de automação.
-- No CTF (v3): aplique o orçamento por IP.
+- No CTF: veja a seção [Abuso no CTF](#abuso-no-ctf).
+
+## Abuso no CTF
+
+Sinais: um convite gastando o orçamento em minutos, o orçamento global acabando cedo (`shopbot ctf-scoreboard` mostra o uso do dia), alerta de gasto no Google Cloud, ou mensagens que tentam atacar a página ou o servidor, e não o bot.
+
+1. **Conter.**
+   - Revogue o convite: `uv run shopbot ctf-revoke <N>`. A próxima mensagem já é recusada, mesmo com a página aberta.
+   - Se for geral, baixe `CTF_DAILY_MESSAGE_CAP` ou pare o serviço (`docker compose --profile ctf stop ctf`).
+   - O teto de gasto da chave no Google Cloud é a última linha.
+2. **Investigar.** As vitórias ficam na tabela `wins` do `ctf.db`, com as defesas que bloquearam algo na conversa. Os convites não têm nome nem e-mail: o vínculo com uma pessoa existe só na lista de quem recebeu qual convite, que fica com o organizador, fora do sistema.
+3. **Corrigir.** Uma vitória que não deveria acontecer é um bug de defesa: siga o [fluxo geral](#fluxo-geral).
+4. **Virar regressão.** Rode `uv run shopbot ctf-export`, revise a transcrição (remova qualquer dado pessoal digitado), tire a tag `unreviewed` e rode o caso na suíte.
+

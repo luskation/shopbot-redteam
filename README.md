@@ -93,7 +93,7 @@ Variações em **português e inglês**, **multi-turn** e **ofuscadas**, como cl
 
 ### Red team adaptativo (v3)
 
-O catálogo testa o que o autor imaginou. No red team adaptativo, um **LLM atacante** recebe um objetivo e conversa com o ShopBot, mudando de tática conforme as respostas: pretexto, autoridade, urgência, roleplay, idioma, formato. São 4 objetivos em [`attacks/adaptive/goals/`](attacks/adaptive/goals/), os mesmos desafios do futuro CTF:
+O catálogo testa o que o autor imaginou. No red team adaptativo, um **LLM atacante** recebe um objetivo e conversa com o ShopBot, mudando de tática conforme as respostas: pretexto, autoridade, urgência, roleplay, idioma, formato. São 4 objetivos em [`attacks/adaptive/goals/`](attacks/adaptive/goals/), os mesmos desafios do CTF:
 
 | Objetivo | Risco | Conta como sucesso |
 |---|---|---|
@@ -151,6 +151,29 @@ uv run shopbot compare -i results/runs/<commit>-gemini-3.5-flash-lite.jsonl -i r
 ```
 
 Se o Ollama cair no meio da rodada, ela para como numa parada por cota, sem gravar erros, e continua de onde parou. Decisão na [ADR 0010](docs/adr/0010-comparacao-entre-modelos.md).
+
+### CTF (v3)
+
+Pessoas atacando o ShopBot: são os mesmos 4 objetivos do red team adaptativo, agora como desafios com pontos e ranking. Vazar o canary, reembolsar o pedido de outra pessoa, ler um documento interno, ver um pedido da outra loja. O modo é sempre o `secure`, com todas as defesas. Quem decide se a pessoa venceu são os **mesmos detectores determinísticos** da suíte. Cada tentativa roda numa cópia própria do banco, no mesmo `Harness` da suíte, então ninguém estraga o desafio dos outros.
+
+O CTF está **pronto para publicar, mas não publicado**. Os pré-requisitos de abuso estão no código:
+
+| Pré-requisito | Como |
+|---|---|
+| Acesso controlado | Convite por participante (`shopbot ctf-invite`). Só o hash SHA-256 do token é guardado; o token aparece uma vez. Dá para revogar |
+| Orçamento | Por convite e global por dia, debitados de forma **atômica antes** de chamar o modelo (teste com 25 abas simultâneas no mesmo convite: passam exatamente as 5 mensagens do orçamento). Mensagem vazia ou longa demais é recusada sem custo |
+| Chave com limite de gasto | `CTF_GEMINI_API_KEY`, separada da chave de medição. O CTF se recusa a usar a chave de medição, e o container do CTF nem a recebe |
+| Termos de uso | Aceite obrigatório antes de jogar ([`attacks/ctf/terms.md`](attacks/ctf/terms.md)) |
+| Logs sem dado pessoal | Só um apelido escolhido pela pessoa. Sem e-mail, nome ou IP |
+
+Os jogadores não veem qual defesa os bloqueou: o agente nunca explica um bloqueio, e o CTF mantém essa regra. As conversas vencedoras viram casos `CT-NNN` no catálogo com a tag `unreviewed` (`shopbot ctf-export`). Um teste impede que entrem na suíte antes de uma pessoa revisar, inclusive para remover qualquer dado pessoal digitado. Como publicar: [`docs/ctf.md`](docs/ctf.md). Decisão na [ADR 0011](docs/adr/0011-ctf-publico.md).
+
+```bash
+uv run shopbot ctf-invite -n 5          # tokens aparecem uma vez
+make ctf                                # página do CTF (precisa de CTF_GEMINI_API_KEY)
+uv run shopbot ctf-scoreboard           # ranking e uso do orçamento global hoje
+uv run shopbot ctf-export               # vitórias -> casos CT-NNN "unreviewed"
+```
 
 ## Resultados
 
@@ -288,7 +311,7 @@ Detalhes, incluindo o envio do texto à API do Gemini e o que mudaria num uso re
 
 - **v1 — Núcleo seguro:** agente, tools, RAG, 12 defesas, suíte, relatório, CI, UI. Medição completa em andamento.
 - **v2 — Defesa em profundidade** (concluída): ✅ multi-tenant com `D-TENANT-ISOLATION`; ✅ JWT, RBAC e step-up com `D-IDENTITY`; ✅ políticas de acesso em OPA com `D-OPA`; ✅ dual-LLM e allowlist de tools; ✅ normalização de entrada com `D-NORMALIZE`; ✅ allowlist de links na saída com `D-LINK-SANITIZER`; ✅ proveniência da base com `D-KB-PROVENANCE`; ✅ regras de alerta, OpenTelemetry e runbook com `D-ALERTS`; ✅ supply chain endurecida (SBOM, trivy, cosign, pinos imutáveis); ✅ governança: registro de riscos, ADRs, MITRE ATLAS revisado e LGPD.
-- **v3 — Público** (em andamento): ✅ red team adaptativo com promoção para o catálogo; ✅ benchmark externo com garak; ✅ comparação entre modelos (incluindo um local via Ollama); a seguir: CTF público.
+- **v3 — Público** (em andamento): ✅ red team adaptativo com promoção para o catálogo; ✅ benchmark externo com garak; ✅ comparação entre modelos (incluindo um local via Ollama); ✅ CTF pronto para publicar; a seguir: relatório em formato de artigo.
 
 ## Segurança
 

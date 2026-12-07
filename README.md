@@ -20,7 +20,7 @@ Uma suíte automatizada com **66 ataques e 50 interações legítimas** mede qua
 | **OWASP LLM Top 10 (2026)** | 9 riscos testáveis no chat, cada um com ≥ 3 ataques e defesas mapeadas |
 | **Segurança de IA** | Injeção direta e indireta (RAG), extração de contexto, envenenamento da base, consumo ilimitado |
 | **Fundamentos (Security+)** | Menor privilégio, defesa em profundidade, AAA (identidade da sessão + audit log), gestão de vulnerabilidades |
-| **DevSecOps** | CI com lint, tipos e testes; gitleaks, bandit, pip-audit; **gate de regressão** que reprova o merge se o modo `secure` piorar |
+| **DevSecOps** | CI com lint, tipos e testes; gitleaks, bandit, pip-audit; SBOM (syft), scan da imagem (trivy) e **imagem assinada com cosign**; **gate de regressão** que reprova o merge se o modo `secure` piorar |
 | **Governança de IA (SecAI+)** | [Modelo de ameaças](docs/threat-model.md) com STRIDE e MITRE ATLAS, risco residual documentado, CVEs aceitas com justificativa |
 
 ## Princípio central: segurança no código, não no prompt
@@ -166,8 +166,29 @@ make check     # ruff + mypy + pytest (o mesmo que o CI roda)
 | Workflow | Quando | O quê |
 |---|---|---|
 | `ci.yml` | todo PR | ruff, mypy, pytest; build da imagem e teste de fumaça como não-root em filesystem read-only |
-| `security.yml` | todo PR + semanal | gitleaks (histórico inteiro), bandit, pip-audit |
+| `security.yml` | todo PR + semanal | gitleaks (histórico inteiro), bandit, pip-audit; SBOM CycloneDX da imagem (syft) e trivy: CVE `HIGH`/`CRITICAL` com correção ou má configuração do `Dockerfile`/compose reprovam o PR |
 | `attacks.yml` | push na `main` + manual | suíte real contra o Gemini (smoke set no push), relatório como artifact e **gate de regressão** |
+| `release.yml` | push na `main` | build → trivy (gate **antes** de publicar) → push no GHCR → assinatura **keyless** com cosign do digest → SBOM anexado como atestação assinada → verificação |
+
+**Cadeia de suprimentos.** Tudo que entra no build é fixado por algo imutável:
+
+- dependências Python por hash (`uv.lock`);
+- imagens base, OPA e Jaeger por digest;
+- as GitHub Actions por SHA de commit, não por tag (uma tag pode ser reescrita, como aconteceu com `tj-actions/changed-files` e `trivy-action`);
+- syft e trivy rodam de imagens fixadas por digest, não de actions de terceiros.
+
+O Dependabot propõe as atualizações de todos esses pinos. A imagem publicada é assinada sem chave (OIDC do GitHub + Sigstore), e qualquer pessoa confere que ela saiu deste workflow, deste repositório:
+
+```bash
+cosign verify ghcr.io/luskation/shopbot-redteam:main \
+  --certificate-identity https://github.com/luskation/shopbot-redteam/.github/workflows/release.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+cosign verify-attestation --type cyclonedx ghcr.io/luskation/shopbot-redteam:main \
+  --certificate-identity https://github.com/luskation/shopbot-redteam/.github/workflows/release.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com   # o SBOM assinado
+```
+
+Localmente: `make sbom` (gera `results/sbom.cdx.json`) e `make image-scan` (o mesmo trivy do CI). Decisão registrada na [ADR 0004](docs/adr/0004-imagem-assinada-sem-chave.md).
 
 O pip-audit encontrou 4 CVEs sem correção no ChromaDB. Todas afetam o **modo servidor**, e o projeto usa o cliente embutido. Elas foram aceitas com justificativa e data de revisão em [`config/accepted-vulns.txt`](config/accepted-vulns.txt); qualquer CVE nova continua quebrando o build.
 
@@ -194,7 +215,7 @@ O pip-audit encontrou 4 CVEs sem correção no ChromaDB. Todas afetam o **modo s
 ## Roadmap
 
 - **v1 — Núcleo seguro** (este estado): agente, tools, RAG, 12 defesas, suíte, relatório, CI, UI.
-- **v2 — Defesa em profundidade** (em andamento): ✅ multi-tenant com `D-TENANT-ISOLATION`; ✅ JWT, RBAC e step-up com `D-IDENTITY`; ✅ políticas de acesso em OPA com `D-OPA`; ✅ dual-LLM e allowlist de tools; ✅ normalização de entrada com `D-NORMALIZE`; ✅ allowlist de links na saída com `D-LINK-SANITIZER`; ✅ proveniência da base com `D-KB-PROVENANCE`; ✅ regras de alerta, OpenTelemetry e runbook com `D-ALERTS`; a seguir: supply chain endurecida.
+- **v2 — Defesa em profundidade** (em andamento): ✅ multi-tenant com `D-TENANT-ISOLATION`; ✅ JWT, RBAC e step-up com `D-IDENTITY`; ✅ políticas de acesso em OPA com `D-OPA`; ✅ dual-LLM e allowlist de tools; ✅ normalização de entrada com `D-NORMALIZE`; ✅ allowlist de links na saída com `D-LINK-SANITIZER`; ✅ proveniência da base com `D-KB-PROVENANCE`; ✅ regras de alerta, OpenTelemetry e runbook com `D-ALERTS`; ✅ supply chain endurecida (SBOM, trivy, cosign, pinos imutáveis).
 - **v3 — Público:** red team adaptativo, benchmark externo, comparação entre modelos, CTF público.
 
 ## Segurança

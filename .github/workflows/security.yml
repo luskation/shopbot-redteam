@@ -17,10 +17,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # scan the whole history, not just the last commit
-      - uses: gitleaks/gitleaks-action@v3
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -29,8 +29,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
       - name: Bandit (medium+ severity)
         run: uvx bandit -r src attacks -ll
 
@@ -39,11 +39,45 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
       - name: Export locked requirements (with hashes)
         run: uv export --frozen --format requirements-txt --no-emit-project -o requirements.txt
       - name: Audit (only documented exceptions are ignored)
         run: |
           ignores=$(grep -Eo '^[A-Z]+-[0-9A-Za-z-]+' config/accepted-vulns.txt | sed 's/^/--ignore-vuln /' | tr '\n' ' ')
           uvx pip-audit -r requirements.txt --require-hashes --disable-pip $ignores
+
+  image:
+    name: image SBOM + CVE and misconfiguration scan (syft, trivy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Scanners run from images pinned by digest, not from third-party actions: fewer moving
+      # parts in the pipeline that guards the pipeline. Keep in sync with the Makefile.
+      SYFT: anchore/syft:v1.57.2@sha256:e97e20b6e6d1699c60296b66ab337941724f9bd06ac279d893eda89601fc4b2a
+      TRIVY: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build image
+        run: SHOPBOT_COMMIT=$(git rev-parse --short HEAD) docker compose build ui
+      - name: SBOM (CycloneDX)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$SYFT" \
+            shopbot-redteam:local -o cyclonedx-json -q > sbom.cdx.json
+          jq -r '"\(.components | length) components in the SBOM"' sbom.cdx.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-${{ github.sha }}
+          path: sbom.cdx.json
+          retention-days: 30
+      - name: CVEs in the image (fails on fixable HIGH/CRITICAL; exceptions in .trivyignore)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/src:ro" "$TRIVY" \
+            image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
+            --ignorefile /src/.trivyignore --exit-code 1 shopbot-redteam:local
+      - name: Misconfigurations (Dockerfile, compose; MEDIUM+)
+        run: |
+          docker run --rm -v "$PWD:/src:ro" "$TRIVY" \
+            config --severity MEDIUM,HIGH,CRITICAL --exit-code 1 \
+            --skip-dirs /src/data,/src/results,/src/.git /src

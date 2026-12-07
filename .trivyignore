@@ -1,0 +1,7 @@
+# Accepted image CVEs (trivy). Same rule as config/accepted-vulns.txt:
+# one ID per line, with the reason and a review date in the comment above it.
+# An entry without a reason or past its review date must be removed in review.
+#
+# Example:
+# # openssl QUIC DoS: the app never opens QUIC connections. Review: 2027-01-31
+# CVE-2026-000000

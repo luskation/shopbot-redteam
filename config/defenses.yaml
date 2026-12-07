@@ -18,6 +18,8 @@ defenses:
   D-LIMITS: true # iterations/tool calls/tokens per turn, output cap, rate limit per session (LLM06)
   # v2
   D-TENANT-ISOLATION: true # session store applied inside the SQL and the vector query (LLM02, LLM09)
+  D-DUAL-LLM: true # quarantined model WITHOUT tools reads KB passages and refund reasons; the privileged model gets structured data and references (LLM01, LLM05)
+  D-TOOL-ALLOWLIST: true # tools offered per role and per user intent (refund tools only when the user asked for a refund) (LLM03)
   D-OPA: true # access decisions in versioned, tested Rego policies, fail closed (LLM02, LLM03)
   D-IDENTITY: true # verified JWT, RBAC per role, step-up OTP outside the LLM for sensitive actions (LLM01, LLM03)
 

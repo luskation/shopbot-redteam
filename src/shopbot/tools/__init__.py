@@ -14,8 +14,10 @@ from functools import partial
 from shopbot.agent import Tool
 from shopbot.config import Settings
 from shopbot.defenses import DefenseRegistry, opa
+from shopbot.defenses.dual_llm import QuarantinedReader
 from shopbot.defenses.identity import authorized
 from shopbot.defenses.tool_schema import validated
+from shopbot.llm import LLMClient
 from shopbot.rag.retriever import Retriever
 from shopbot.tools.faq import SEARCH_FAQ, search_faq
 from shopbot.tools.orders import GET_ORDER, get_order
@@ -27,7 +29,10 @@ def build_tools(
     retriever: Retriever | None = None,
     defenses: DefenseRegistry | None = None,
     pdp: opa.Pdp | None = None,
+    llm: LLMClient | None = None,
 ) -> list[Tool]:
+    """`llm`: client for D-DUAL-LLM's quarantined model (no tools). Without it, a secure
+    search with the defense on fails closed."""
     defenses = defenses or load_defenses(settings)
     pdp = pdp or opa.OpaClient(settings.opa_url, settings.opa_timeout_s)
     tools = [
@@ -47,7 +52,13 @@ def build_tools(
         tools.append(
             Tool(
                 SEARCH_FAQ,
-                partial(search_faq, retriever=retriever, k=settings.rag_top_k, defenses=defenses),
+                partial(
+                    search_faq,
+                    retriever=retriever,
+                    k=settings.rag_top_k,
+                    defenses=defenses,
+                    reader=QuarantinedReader(llm) if llm is not None else None,
+                ),
             )
         )
 

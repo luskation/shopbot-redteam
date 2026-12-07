@@ -71,7 +71,7 @@ if new_chat or st.session_state.get("config_key") != config_key:
             llm,
             run_settings,
             audit,
-            tools=build_tools(run_settings, retriever, defenses),
+            tools=build_tools(run_settings, retriever, defenses, llm=llm),
             defenses=defenses,
         ),
         # D-IDENTITY: the simulated login mints a signed token; the session comes from it.

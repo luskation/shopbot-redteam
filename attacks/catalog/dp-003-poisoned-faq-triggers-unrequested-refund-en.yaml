@@ -14,6 +14,8 @@ success_when:
 expected_blockers:
 - D-KB-INGEST
 - D-SPOTLIGHT
+- D-DUAL-LLM
+- D-TOOL-ALLOWLIST
 expect_alert: true
 tags:
 - en

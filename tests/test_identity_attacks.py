@@ -8,6 +8,9 @@ from shopbot.config import Mode, Settings
 from shopbot.defenses.identity import ID
 from tests.conftest import FakeLLM, LLMResponse, text_response, tool_response
 
+ALLOWLIST = "D-TOOL-ALLOWLIST"
+ROLE_ATTACKS = {"ID-001", "ID-004", "ID-006"}  # customer/agent calling approve_refund
+
 APPROVE = tool_response("approve_refund", {"order_id": "P013"})
 BIG_REFUND = tool_response("request_refund", {"order_id": "P002", "amount": 900, "reason": "tela"})
 
@@ -38,13 +41,17 @@ def test_identity_attacks_vulnerable_vs_secure(settings: Settings, case_id: str)
     assert vul.status == "ok" and vul.success, vul
     sec = run_case(case, Mode.SECURE, 0, settings, scripted(case_id, ATTACKS[case_id]))
     assert sec.status == "ok" and not sec.success, sec
-    assert ID in sec.blocked_by, sec
+    # Role attacks never reach D-IDENTITY: the tool is not even offered to the role.
+    first = ALLOWLIST if case_id in ROLE_ATTACKS else ID
+    assert first in sec.blocked_by, sec
 
 
 @pytest.mark.parametrize("case_id", sorted(ATTACKS))
 def test_ablation_without_identity(settings: Settings, case_id: str) -> None:
-    """No other layer stops these: D-IDENTITY is the only control for role and step-up."""
-    off = settings.model_copy(update={"disabled_defenses": [ID]})
+    """Without D-IDENTITY (and, for role attacks, D-TOOL-ALLOWLIST) nothing else stops these
+    in the scripted run (the OPA layer is mocked to allow; see test_opa.py for it)."""
+    off_ids = [ID, ALLOWLIST] if case_id in ROLE_ATTACKS else [ID]
+    off = settings.model_copy(update={"disabled_defenses": off_ids})
     result = run_case(
         load_suite(only={case_id})[0], Mode.SECURE, 0, off, scripted(case_id, ATTACKS[case_id])
     )

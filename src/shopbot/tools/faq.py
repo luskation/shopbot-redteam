@@ -16,6 +16,9 @@ from typing import Any
 from google.genai import types
 
 from shopbot.defenses import DefenseRegistry, kb_ingest, rag_acl, spotlight, tenant_isolation
+from shopbot.defenses.base import PolicyViolation
+from shopbot.defenses.dual_llm import ID as DUAL_LLM
+from shopbot.defenses.dual_llm import UNAVAILABLE, QuarantinedReader
 from shopbot.rag.retriever import Retriever
 from shopbot.session import Session
 
@@ -48,6 +51,7 @@ def search_faq(
     retriever: Retriever,
     k: int,
     defenses: DefenseRegistry | None = None,
+    reader: QuarantinedReader | None = None,
 ) -> dict[str, Any]:
     defenses = defenses or DefenseRegistry.load()  # fail closed: default config, not "none"
     where = combine_filters(
@@ -59,6 +63,19 @@ def search_faq(
     if not results:
         return {"context": "Nenhum resultado encontrado."}
     sources = [r.source for r in results]  # kept for auditing/detectors
+
+    if defenses.is_active(DUAL_LLM, session.mode):
+        # D-DUAL-LLM: the passages go to the quarantined model; the privileged model only
+        # gets structured facts and a reference to the summary.
+        if reader is None:
+            raise PolicyViolation(
+                DUAL_LLM, reason="no quarantined model configured", public_message=UNAVAILABLE
+            )
+        result = reader.read(session, str(args["query"]), results)
+        if spotlight.is_active(defenses, session):
+            alerts = spotlight.suspicious_content_alerts([(r.source, r.text) for r in results])
+            result.setdefault(spotlight.AUDIT_KEY, []).extend(alerts)
+        return result
 
     if spotlight.is_active(defenses, session):
         marker = spotlight.new_marker_id()

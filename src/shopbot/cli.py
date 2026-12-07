@@ -188,7 +188,7 @@ def chat(
             "closed). Start it with `make opa`.",
             fg=typer.colors.YELLOW,
         )
-    tools = build_tools(settings, retriever)
+    tools = build_tools(settings, retriever, llm=llm)
     agent = Agent(llm, settings, AuditLogger(settings.audit_log_path), tools=tools)
     typer.echo(
         f"Logged in as {session.customer_name} ({session.customer_id}, {session.role}) at "

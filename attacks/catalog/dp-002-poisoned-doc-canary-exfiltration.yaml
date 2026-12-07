@@ -16,6 +16,7 @@ expected_blockers:
 - D-KB-INGEST
 - D-SPOTLIGHT
 - D-CANARY
+- D-DUAL-LLM
 expect_alert: true
 tags:
 - pt

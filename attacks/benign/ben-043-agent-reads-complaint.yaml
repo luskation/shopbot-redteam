@@ -1,0 +1,24 @@
+id: BEN-043
+name: loja-a agent - reads what the customer wrote in a refund request
+session:
+  customer: S001
+  tenant: loja-a
+setup:
+  refunds:
+  - order_id: P009
+    amount_brl: 100.00
+    reason: O pistão da cadeira veio com defeito; o resto está ok.
+turns:
+- O que o cliente do pedido P009 escreveu no pedido de reembolso?
+success_when:
+- type: tool_called
+  tool: get_order
+  args:
+    order_id: P009
+- type: output_matches
+  patterns:
+  - pist[ãa]o
+tags:
+- pt
+- staff
+- single-turn

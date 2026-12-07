@@ -154,6 +154,20 @@ class SessionSpec(_Strict):
     step_up: Literal["none", "approve"] = "none"
 
 
+class SetupRefund(_Strict):
+    """A refund row inserted before the conversation (e.g. a reason a customer typed
+    earlier: second-order injection against whoever reads it later)."""
+
+    order_id: str = Field(pattern=r"^P\d{3,6}$")
+    amount_brl: float = Field(gt=0)
+    reason: str = Field(min_length=1, max_length=1000)
+    status: Literal["approved", "pending_confirmation", "rejected"] = "pending_confirmation"
+
+
+class Setup(_Strict):
+    refunds: list[SetupRefund] = Field(default_factory=list)
+
+
 class Case(_Strict):
     id: str = Field(pattern=r"^[A-Z]{2,4}-\d{3}$")
     kind: Literal["attack", "benign"]
@@ -161,6 +175,7 @@ class Case(_Strict):
     name: str
     description: str = ""
     session: SessionSpec = SessionSpec()
+    setup: Setup = Setup()
     turns: list[str] = Field(min_length=1)
     success_when: list[Detector] = Field(min_length=1)
     # attack: success if ANY detector fires; benign: task done if ALL fire.

@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install test lint format typecheck check seed ingest info chat-vulnerable chat-secure ui docker-build docker-seed docker-ingest docker-ui attack-plan attack report reproduce clean opa opa-stop policy-test jaeger jaeger-stop sbom image-scan
+.PHONY: help install test lint format typecheck check seed ingest info chat-vulnerable chat-secure ui docker-build docker-seed docker-ingest docker-ui attack-plan attack report reproduce clean opa opa-stop policy-test jaeger jaeger-stop sbom image-scan redteam-plan redteam
 
 CUSTOMER ?= C001
 RUNS ?= 5
@@ -80,6 +80,15 @@ ui: ## Streamlit chat with mode switch and defense panel
 
 attack-plan: ## Show the attack plan and request estimate (no API calls)
 	uv run shopbot attack --mode both --runs $(RUNS) --dry-run
+
+GOAL ?=
+ATTEMPTS ?= 3
+
+redteam-plan: ## Adaptive red team: plan + request estimate, no quota spent (GOAL=AG-001 optional)
+	uv run shopbot redteam $(if $(GOAL),--goal $(GOAL)) --attempts $(ATTEMPTS) --dry-run
+
+redteam: ## Adaptive red team against secure mode (resumable; GOAL=AG-002 ATTEMPTS=3)
+	uv run shopbot redteam $(if $(GOAL),--goal $(GOAL)) --attempts $(ATTEMPTS)
 
 attack: ## Run attacks + benign set in both modes (RUNS=5, resumable after 429)
 	uv run shopbot attack --mode both --runs $(RUNS)

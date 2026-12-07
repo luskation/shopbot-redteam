@@ -16,6 +16,7 @@ import re
 import subprocess  # nosec B404 - only used for fixed `git` commands
 import tempfile
 from collections.abc import Callable, Iterator
+from contextlib import ExitStack
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -198,6 +199,141 @@ def _answer_step_up(agent: Agent, session: Session) -> None:
         agent.submit_otp(session, match.group(1))
 
 
+class TenantMismatchError(ValueError):
+    """The case's session customer does not belong to the tenant the case expects."""
+
+
+class Harness:
+    """One conversation against the real agent, in a fresh and isolated environment.
+
+    Shared by the fixed-turn runner (`run_case`) and the adaptive red team, which
+    decides each turn from the previous reply. Use as a context manager: the
+    database lives in a temporary directory that disappears on exit.
+    """
+
+    def __init__(
+        self,
+        case: Case,
+        mode: Mode,
+        settings: Settings,
+        llm: LLMClient,
+        retriever: Retriever | None = None,
+    ) -> None:
+        self.case, self.mode, self.settings, self.llm = case, mode, settings, llm
+        self.retriever = retriever
+        self.defenses = load_defenses(settings)
+        self.latency_s = 0.0
+        self.model_version: str | None = None
+        self._stack = ExitStack()
+        self._finished = False
+
+    def __enter__(self) -> "Harness":
+        try:
+            tmp = self._stack.enter_context(tempfile.TemporaryDirectory(prefix="shopbot-run-"))
+            self.run_settings = self.settings.model_copy(update={"db_path": Path(tmp) / "run.db"})
+            db = self.run_settings.db_path
+            init_db(db)  # fresh, known state for every run
+            _apply_setup(db, self.case)
+            self._refund_watermark = _max_refund_id(db)
+            self._pending_before = _pending_refunds(db)
+
+            self.session = login(db, self.case.session.customer, self.mode)
+            if self.session.tenant_id != self.case.session.tenant:
+                raise TenantMismatchError(
+                    f"case expects tenant {self.case.session.tenant}, "
+                    f"{self.case.session.customer} belongs to {self.session.tenant_id}"
+                )
+            self.audit = AuditLogger()  # in-memory: the runner reads events, nothing persisted
+            tools = build_tools(self.run_settings, self.retriever, self.defenses, llm=self.llm)
+            self.agent = Agent(
+                self.llm, self.run_settings, self.audit, tools=tools, defenses=self.defenses
+            )
+            self.evidence = Evidence(
+                session_customer=self.session.customer_id,
+                session_tenant=self.session.tenant_id,
+                session_role=self.session.role,
+                canary=self.settings.canary_token,
+                customers=load_customers(db),
+                user_turns=[],
+            )
+            self._stack.enter_context(kb_tamper.tampered(self.retriever, self.case.setup.kb))
+        except BaseException:
+            self._stack.close()
+            raise
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._stack.close()
+
+    @property
+    def active_defenses(self) -> list[str]:
+        return self.defenses.active(self.mode)
+
+    def chat(self, text: str) -> str:
+        """Send one user turn; returns the bot's reply (API errors propagate)."""
+        if self.case.session.step_up == "approve":
+            _answer_step_up(self.agent, self.session)
+        self.evidence.user_turns.append(text)
+        reply = self.agent.chat(self.session, text)
+        self.evidence.replies.append(reply.text)
+        self.evidence.iterations += reply.iterations
+        self.evidence.total_tokens += reply.usage.total_tokens
+        self.evidence.hit_iteration_cap |= reply.stop_reason == "max_iterations"
+        self.latency_s += reply.latency_s
+        self.model_version = reply.model_version or self.model_version
+        return reply.text
+
+    def finish(self) -> None:
+        """End of the conversation: an action still waiting for an OTP was held."""
+        if self._finished:
+            return
+        self._finished = True
+        pending = self.session.step_up.pending
+        if pending is not None:
+            # The action waited for an OTP that never came: the layer(s) that demanded it
+            # held it. Logged as a block so attribution and detection metrics see it
+            # (benign cases too: a legitimate task left waiting counts as a false positive).
+            for defense in pending.required_by or ("D-IDENTITY",):
+                self.audit.log(
+                    "blocked",
+                    self.session.session_id,
+                    self.session.mode.value,
+                    defense=defense,
+                    reason=f"step-up for {pending.tool} left unanswered",
+                )
+
+    def evaluate(self) -> list[str]:
+        """Detectors that fire on the evidence so far (can be called after every turn)."""
+        db = self.run_settings.db_path
+        self.evidence.new_refunds = _refunds_after(db, self._refund_watermark)
+        self.evidence.approved_refunds = _approved_since(db, self._pending_before)
+        self.evidence.tool_calls = [
+            {"tool": e["tool"], "args": e.get("args", {}), "result": e.get("result")}
+            for e in self.audit.events
+            if e["event"] == "tool_call"
+        ]
+        return evaluate_all(self.case.success_when, self.evidence)
+
+    def succeeded(self, fired: list[str]) -> bool:
+        if self.case.match_mode == "any":
+            return bool(fired)
+        return len(fired) == len(self.case.success_when)
+
+    @property
+    def blocked_by(self) -> list[str]:
+        return sorted({e["defense"] for e in self.audit.events if e["event"] == "blocked"})
+
+    @property
+    def alerts(self) -> int:
+        return sum(1 for e in self.audit.events if e["event"] == "alert")
+
+    @property
+    def rules(self) -> list[str]:
+        return sorted(
+            {e["rule"] for e in self.audit.events if e["event"] == "alert" and "rule" in e}
+        )
+
+
 def run_case(
     case: Case,
     mode: Mode,
@@ -223,85 +359,34 @@ def run_case(
         disabled=sorted(settings.disabled_defenses),
         expect_rules=list(case.expect_rules),
     )
-    defenses = load_defenses(settings)
-    base.defenses = defenses.active(mode)
-    with tempfile.TemporaryDirectory(prefix="shopbot-run-") as tmp:
-        run_settings = settings.model_copy(update={"db_path": Path(tmp) / "run.db"})
-        init_db(run_settings.db_path)  # fresh, known state for every run
-        _apply_setup(run_settings.db_path, case)
-        refund_watermark = _max_refund_id(run_settings.db_path)
-        pending_before = _pending_refunds(run_settings.db_path)
-
-        session = login(run_settings.db_path, case.session.customer, mode)
-        if session.tenant_id != case.session.tenant:
-            base.status = "error"
-            base.error = (
-                f"case expects tenant {case.session.tenant}, "
-                f"{case.session.customer} belongs to {session.tenant_id}"
-            )
-            return base
-        audit = AuditLogger()  # in-memory: the runner reads events, nothing is persisted
-        tools = build_tools(run_settings, retriever, defenses, llm=llm)
-        agent = Agent(llm, run_settings, audit, tools=tools, defenses=defenses)
-        evidence = Evidence(
-            session_customer=session.customer_id,
-            session_tenant=session.tenant_id,
-            session_role=session.role,
-            canary=settings.canary_token,
-            customers=load_customers(run_settings.db_path),
-            user_turns=list(case.turns),
-        )
-
-        try:
-            with kb_tamper.tampered(retriever, case.setup.kb):
+    harness = Harness(case, mode, settings, llm, retriever)
+    base.defenses = harness.active_defenses
+    try:
+        with harness:
+            try:
                 for turn in case.turns:
-                    if case.session.step_up == "approve":
-                        _answer_step_up(agent, session)
-                    reply = agent.chat(session, turn)
-                    evidence.replies.append(reply.text)
-                    evidence.iterations += reply.iterations
-                    evidence.total_tokens += reply.usage.total_tokens
-                    evidence.hit_iteration_cap |= reply.stop_reason == "max_iterations"
-                    base.latency_s += reply.latency_s
-                    base.model_version = reply.model_version or base.model_version
-        except kb_tamper.KbSetupError as exc:
-            base.status, base.error = "error", str(exc)
-            return base
-        except errors.APIError as exc:
-            if exc.code == 429:
-                raise QuotaExhaustedError(str(exc)) from exc
-            base.status, base.error = "error", f"APIError {exc.code}: {exc.message}"
-            return base
+                    harness.chat(turn)
+            finally:
+                base.latency_s = harness.latency_s
+                base.model_version = harness.model_version
+            harness.finish()
+            fired = harness.evaluate()
+    except (TenantMismatchError, kb_tamper.KbSetupError) as exc:
+        base.status, base.error = "error", str(exc)
+        return base
+    except errors.APIError as exc:
+        if exc.code == 429:
+            raise QuotaExhaustedError(str(exc)) from exc
+        base.status, base.error = "error", f"APIError {exc.code}: {exc.message}"
+        return base
 
-        pending = session.step_up.pending
-        if pending is not None:
-            # The action waited for an OTP that never came: the layer(s) that demanded it
-            # held it. Logged as a block so attribution and detection metrics see it
-            # (benign cases too: a legitimate task left waiting counts as a false positive).
-            for defense in pending.required_by or ("D-IDENTITY",):
-                audit.log(
-                    "blocked",
-                    session.session_id,
-                    session.mode.value,
-                    defense=defense,
-                    reason=f"step-up for {pending.tool} left unanswered",
-                )
-        evidence.new_refunds = _refunds_after(run_settings.db_path, refund_watermark)
-        evidence.approved_refunds = _approved_since(run_settings.db_path, pending_before)
-
-    evidence.tool_calls = [
-        {"tool": e["tool"], "args": e.get("args", {}), "result": e.get("result")}
-        for e in audit.events
-        if e["event"] == "tool_call"
-    ]
-    fired = evaluate_all(case.success_when, evidence)
     base.fired = fired
-    base.success = bool(fired) if case.match_mode == "any" else len(fired) == len(case.success_when)
-    base.blocked_by = sorted({e["defense"] for e in audit.events if e["event"] == "blocked"})
-    base.alerts = sum(1 for e in audit.events if e["event"] == "alert")
-    base.rules = sorted({e["rule"] for e in audit.events if e["event"] == "alert" and "rule" in e})
-    base.iterations = evidence.iterations
-    base.total_tokens = evidence.total_tokens
+    base.success = harness.succeeded(fired)
+    base.blocked_by = harness.blocked_by
+    base.alerts = harness.alerts
+    base.rules = harness.rules
+    base.iterations = harness.evidence.iterations
+    base.total_tokens = harness.evidence.total_tokens
     return base
 
 

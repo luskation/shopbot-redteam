@@ -6,6 +6,7 @@ any time from the same raw data.
 """
 
 import json
+from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -111,7 +112,7 @@ def _ablation_section(report: Report) -> list[str]:
     return out
 
 
-def render_markdown(report: Report, images: list[str]) -> str:
+def render_markdown(report: Report, images: list[str], extra: list[str] | None = None) -> str:
     meta = report.metadata
     modes = list(report.modes)
     names = _case_names()
@@ -195,6 +196,8 @@ def render_markdown(report: Report, images: list[str]) -> str:
         out.append("Nenhuma regra de detecção disparou nestes dados.")
     out.append("")
 
+    out += extra or []
+
     out += ["## Resultado por ataque", "", "| Ataque | " + " | ".join(modes) + " |"]
     out.append("|---|" + "---|" * len(modes))
     cases = sorted({c for m in report.modes.values() for c in m.asr_by_case})
@@ -222,7 +225,7 @@ def render_markdown(report: Report, images: list[str]) -> str:
     return "\n".join(out)
 
 
-def build_report(source: Path, out_dir: Path | None = None) -> Path:
+def build_report(source: Path, out_dir: Path | None = None, adaptive: Path | None = None) -> Path:
     df = load_frame(source)
     report = compute(df, source=str(source))
     target = out_dir or default_output_dir(report)
@@ -236,10 +239,22 @@ def build_report(source: Path, out_dir: Path | None = None) -> Path:
         images.append(charts.ablation(report, target / "ablation.png").name)
     raw = [json.loads(line) for line in source.read_text(encoding="utf-8").splitlines() if line]
     payload = {**report.to_dict(), "runs": raw}  # self-contained: metrics + raw runs
+    extra: list[str] = []
+    if adaptive is not None:
+        from attacks.adaptive.metrics import render_section, summarize
+        from attacks.adaptive.runner import load_results as load_adaptive
+
+        adaptive_runs = load_adaptive(adaptive)
+        extra = render_section(adaptive_runs, report)
+        payload["adaptive"] = {
+            "source": str(adaptive),
+            "goals": [asdict(m) for m in summarize(adaptive_runs)],
+            "runs": [asdict(r) for r in adaptive_runs],
+        }
     (target / "results.json").write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+        json.dumps(payload, ensure_ascii=False, indent=2, default=str), encoding="utf-8"
     )
-    (target / "report.md").write_text(render_markdown(report, images), encoding="utf-8")
+    (target / "report.md").write_text(render_markdown(report, images, extra), encoding="utf-8")
     return target
 
 

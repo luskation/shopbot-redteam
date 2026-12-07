@@ -142,13 +142,15 @@ class GeminiClient:
     the agent executes every tool call itself, which is where authorization
     and audit logging live."""
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, throttle: Throttle | None = None) -> None:
         if settings.gemini_api_key is None or not settings.gemini_model:
             raise ValueError("GEMINI_API_KEY and GEMINI_MODEL must be set (see .env.example)")
         self._client = genai.Client(api_key=settings.gemini_api_key.get_secret_value())
         self._model = settings.gemini_model
         self._settings = settings
-        self._throttle = Throttle(settings.llm_rpm)
+        # Share one throttle between clients on the same key (e.g. attacker + target in the
+        # adaptive red team) so together they stay under the RPM cap.
+        self.throttle = throttle or Throttle(settings.llm_rpm)
 
     def generate(
         self,
@@ -171,7 +173,7 @@ class GeminiClient:
         )
 
         def call() -> types.GenerateContentResponse:
-            self._throttle.wait()
+            self.throttle.wait()
             return self._client.models.generate_content(
                 model=self._model, contents=list(contents), config=config
             )

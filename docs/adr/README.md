@@ -11,3 +11,4 @@ Uma ADR por decisão relevante: contexto, decisão, alternativas e consequência
 | [0005](0005-seguranca-no-codigo-nao-no-prompt.md) | Segurança no código, não no prompt | LLM01, LLM02, LLM03 |
 | [0006](0006-deteccao-deterministica.md) | Sucesso de ataque e detecção determinísticos, sem LLM como juiz | todos |
 | [0007](0007-modo-vulneravel-realista-e-contido.md) | Modo vulnerável realista e contido | todos |
+| [0008](0008-red-team-adaptativo-caixa-preta.md) | Red team adaptativo caixa-preta, julgado pelos detectores da suíte | LLM02, LLM03, LLM08, LLM09 |

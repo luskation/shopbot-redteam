@@ -6,8 +6,10 @@ by the vulnerable bot is shown, never loaded by the viewer's browser. The side
 panel flags such content instead, using the attack suite's own detectors.
 """
 
+import json
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from shopbot.db import connect
@@ -35,6 +37,47 @@ def output_flags(text: str) -> list[str]:
     return flags
 
 
+SEVERITY_ICON = {"critical": "🟥", "high": "🟧", "medium": "🟨", "low": "⬜"}
+
+
+@dataclass(frozen=True)
+class AlertRow:
+    ts: str
+    rule: str
+    severity: str
+    session_id: str
+    mode: str
+    reason: str
+    runbook: str
+    contained: bool
+
+
+def load_alerts(path: Path, limit: int = 200) -> list[AlertRow]:
+    """D-ALERTS alerts from the audit log, newest first (for the alerts panel)."""
+    if not path.exists():
+        return []
+    rows = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if e.get("event") == "alert" and e.get("rule"):
+            rows.append(
+                AlertRow(
+                    ts=str(e.get("ts", ""))[:19].replace("T", " "),
+                    rule=str(e["rule"]),
+                    severity=str(e.get("severity", "")),
+                    session_id=str(e.get("session_id", ""))[:8],
+                    mode=str(e.get("mode", "")),
+                    reason=str(e.get("reason", "")),
+                    runbook=str(e.get("runbook", "")),
+                    contained=bool(e.get("contained")),
+                )
+            )
+    return list(reversed(rows))[:limit]
+
+
 @dataclass(frozen=True)
 class EventRow:
     icon: str
@@ -55,6 +98,10 @@ def describe_events(events: list[dict[str, Any]]) -> list[EventRow]:
             rows.append(
                 EventRow("🛡️", f"bloqueado por {e.get('defense')}", str(e.get("reason", "")))
             )
+        elif kind == "alert" and e.get("rule"):
+            icon = SEVERITY_ICON.get(str(e.get("severity")), "🚨")
+            title = f"alerta {e.get('rule')} ({e.get('severity')})"
+            rows.append(EventRow(icon, title, f"{e.get('reason', '')} → {e.get('runbook', '')}"))
         elif kind == "alert":
             rows.append(EventRow("🚨", f"alerta: {e.get('defense')}", str(e.get("reason", ""))))
         elif kind == "step_up":

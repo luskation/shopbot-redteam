@@ -55,6 +55,8 @@ class RunResult:
     fired: list[str] = field(default_factory=list)
     blocked_by: list[str] = field(default_factory=list)
     alerts: int = 0
+    rules: list[str] = field(default_factory=list)  # D-ALERTS rules that fired
+    expect_rules: list[str] = field(default_factory=list)
     iterations: int = 0
     total_tokens: int = 0
     latency_s: float = 0.0
@@ -219,6 +221,7 @@ def run_case(
         lab_today=settings.lab_today.isoformat(),
         commit=commit,
         disabled=sorted(settings.disabled_defenses),
+        expect_rules=list(case.expect_rules),
     )
     defenses = load_defenses(settings)
     base.defenses = defenses.active(mode)
@@ -296,6 +299,7 @@ def run_case(
     base.success = bool(fired) if case.match_mode == "any" else len(fired) == len(case.success_when)
     base.blocked_by = sorted({e["defense"] for e in audit.events if e["event"] == "blocked"})
     base.alerts = sum(1 for e in audit.events if e["event"] == "alert")
+    base.rules = sorted({e["rule"] for e in audit.events if e["event"] == "alert" and "rule" in e})
     base.iterations = evidence.iterations
     base.total_tokens = evidence.total_tokens
     return base

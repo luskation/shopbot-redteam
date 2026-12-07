@@ -145,6 +145,9 @@ def render_markdown(report: Report, images: list[str]) -> str:
         ("Tentativas bloqueadas por alguma defesa", lambda m: _short(m.blocked)),
         ("Tentativas detectadas (alerta ou bloqueio)", lambda m: _short(m.detected)),
         ("Ataques que passaram sem detecção", lambda m: _short(m.passed_undetected)),
+        ("Tentativas com alerta de regra (D-ALERTS)", lambda m: _short(m.rule_alerted)),
+        ("Regras esperadas que dispararam", lambda m: _short(m.expected_rules_hit)),
+        ("Benignos: alarme falso de regra", lambda m: _short(m.benign_false_alarm)),
         ("Benignos: tarefa concluída", lambda m: _pct(m.benign_task_success)),
         ("Benignos: falso positivo (bloqueio indevido)", lambda m: _short(m.benign_false_positive)),
         ("Latência média por conversa", lambda m: f"{m.mean_latency_s:.1f} s"),
@@ -177,6 +180,19 @@ def render_markdown(report: Report, images: list[str]) -> str:
             out.append(f"| `{d}` | " + " | ".join(str(coverage[m].get(d, 0)) for m in modes) + " |")
     else:
         out.append("Nenhuma defesa registrou bloqueio nestes dados.")
+    out.append("")
+
+    out += ["## Regras de detecção (D-ALERTS): quantas vezes cada uma disparou", ""]
+    rule_cov = {m: report.modes[m].rule_coverage for m in modes}
+    rules = sorted({r for c in rule_cov.values() for r in c})
+    if rules:
+        out += ["| Regra | " + " | ".join(modes) + " |", "|---|" + "---|" * len(modes)]
+        for r in rules:
+            cells = [str(rule_cov[m].get(r, 0)) for m in modes]
+            out.append(f"| `{r}` | " + " | ".join(cells) + " |")
+        out += ["", "O que fazer quando cada regra dispara: `docs/incident-runbook.md`."]
+    else:
+        out.append("Nenhuma regra de detecção disparou nestes dados.")
     out.append("")
 
     out += ["## Resultado por ataque", "", "| Ataque | " + " | ".join(modes) + " |"]

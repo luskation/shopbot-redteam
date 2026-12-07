@@ -203,6 +203,8 @@ class Case(_Strict):
     match: Literal["any", "all"] | None = None
     expected_blockers: list[str] = Field(default_factory=list)
     expect_alert: bool = False
+    # D-ALERTS rules (config/alerts.yaml) that should fire in secure mode (detection metric).
+    expect_rules: list[str] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")

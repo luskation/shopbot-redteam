@@ -938,3 +938,43 @@ def ctf_export(
     for path in paths:
         typer.echo(f"  {path}")
     typer.echo(f"{len(paths)} case(s) written. Review each transcript, then remove `unreviewed`.")
+
+
+@app.command()
+def paper(
+    runs: Annotated[
+        Path | None, typer.Option("--runs", help="Suite JSONL (both modes; ablation runs too).")
+    ] = None,
+    compare_with: Annotated[
+        list[Path] | None,
+        typer.Option("--compare", help="Suite JSONL per model (repeat) for the models section."),
+    ] = None,
+    adaptive: Annotated[
+        Path | None, typer.Option("--adaptive", help="Adaptive red team JSONL.")
+    ] = None,
+    benchmark: Annotated[
+        Path | None, typer.Option("--benchmark", help="garak benchmark run directory.")
+    ] = None,
+    target: Annotated[Path, typer.Option("--paper", help="Paper to update.")] = Path(
+        "docs/paper.md"
+    ),
+) -> None:
+    """(v3) Fill the paper's results from measured data (no API calls, nothing typed by hand).
+
+    Blocks without data are marked as pending, never estimated.
+    """
+    from attacks.paper import PaperError, build_blocks, update_paper
+
+    given = [p for p in [runs, adaptive, benchmark, *(compare_with or [])] if p is not None]
+    missing = [str(p) for p in given if not p.exists()]
+    if missing:
+        typer.secho(f"Not found: {', '.join(missing)}", fg=typer.colors.RED)
+        raise typer.Exit(1)
+    try:
+        blocks = build_blocks(runs, compare_with, adaptive, benchmark)
+        update_paper(target, blocks)
+    except (PaperError, ValueError) as exc:
+        typer.secho(str(exc), fg=typer.colors.RED)
+        raise typer.Exit(1) from exc
+    filled = ", ".join(sorted(blocks)) or "none"
+    typer.echo(f"{target}: filled {filled}; the rest is marked as pending.")

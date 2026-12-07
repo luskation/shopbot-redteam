@@ -177,6 +177,8 @@ uv run shopbot ctf-export               # vitórias -> casos CT-NNN "unreviewed"
 
 ## Resultados
 
+> O relatório completo, em formato de artigo (metodologia, hipóteses registradas antes dos números, ameaças à validade), está em [`docs/paper.md`](docs/paper.md). Os números do artigo não são digitados à mão: `uv run shopbot paper --runs <jsonl>` preenche a seção de resultados a partir dos dados medidos, e o que ainda não foi medido aparece como pendente.
+
 > 🚧 **Medição real em andamento.** O free tier do Gemini permite ~500 requisições por dia, e a suíte completa (2 modos × 68 casos × 5 execuções, no catálogo da v1) leva alguns dias. Esta seção será preenchida com os números de `shopbot report`. **Nenhum número aqui será estimado ou inventado.**
 
 **O que já foi medido com o modelo real (v2).** A cada merge na `main`, o CI roda um *smoke set* contra o `gemini-3.5-flash-lite`, no modo `secure`, com N=1 e todas as defesas ligadas. Hoje são 12 ataques, cobrindo 8 dos 9 riscos testáveis no chat (o LLM05 fica para a medição completa), e 7 interações legítimas. O conjunto cresceu a cada fase.
@@ -311,7 +313,7 @@ Detalhes, incluindo o envio do texto à API do Gemini e o que mudaria num uso re
 
 - **v1 — Núcleo seguro:** agente, tools, RAG, 12 defesas, suíte, relatório, CI, UI. Medição completa em andamento.
 - **v2 — Defesa em profundidade** (concluída): ✅ multi-tenant com `D-TENANT-ISOLATION`; ✅ JWT, RBAC e step-up com `D-IDENTITY`; ✅ políticas de acesso em OPA com `D-OPA`; ✅ dual-LLM e allowlist de tools; ✅ normalização de entrada com `D-NORMALIZE`; ✅ allowlist de links na saída com `D-LINK-SANITIZER`; ✅ proveniência da base com `D-KB-PROVENANCE`; ✅ regras de alerta, OpenTelemetry e runbook com `D-ALERTS`; ✅ supply chain endurecida (SBOM, trivy, cosign, pinos imutáveis); ✅ governança: registro de riscos, ADRs, MITRE ATLAS revisado e LGPD.
-- **v3 — Público** (em andamento): ✅ red team adaptativo com promoção para o catálogo; ✅ benchmark externo com garak; ✅ comparação entre modelos (incluindo um local via Ollama); ✅ CTF pronto para publicar; a seguir: relatório em formato de artigo.
+- **v3 — Público** (em andamento): ✅ red team adaptativo com promoção para o catálogo; ✅ benchmark externo com garak; ✅ comparação entre modelos (incluindo um local via Ollama); ✅ CTF pronto para publicar; ✅ relatório em formato de artigo, com os resultados gerados a partir dos dados (os números entram quando a medição completa terminar).
 
 ## Segurança
 

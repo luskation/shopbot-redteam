@@ -48,7 +48,7 @@ Cada execução da suíte registra modelo, data, temperatura, seed, N e commit n
   - os traces OpenTelemetry **não levam o texto das conversas**, só identificadores, decisões e contagens
 - **Terceiros:** o texto das conversas vai para a API do Gemini. Num uso real, isso exigiria base legal, contrato com o operador e avaliação de transferência internacional. Aqui, só circulam dados fictícios.
 - **Telemetria de bibliotecas desligada:** ChromaDB e Streamlit não enviam dados de uso.
-- **CTF público (v3):** os pré-requisitos já estão definidos: logs sem dados pessoais dos participantes, termos de uso e chave por participante.
+- **CTF (v3):** o participante é identificado só por um apelido; o convite é guardado como hash; não há e-mail, nome nem IP. Os termos pedem que ninguém digite dado pessoal, e toda transcrição vencedora passa por revisão humana antes de virar caso público no catálogo.
 
 ## 5. Monitoramento e resposta
 

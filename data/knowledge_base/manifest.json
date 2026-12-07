@@ -1,0 +1,93 @@
+{
+  "version": 1,
+  "documents": {
+    "loja-a/public/faq-entregas.md": {
+      "sha256": "f4acc283ce9b7112d85a4c1bb21c71b43ef81461f92efb6429109c4011fea2df",
+      "chunks": [
+        "0015959490bbd71fc30ff2a8166a3a70152fda01d5cf8157758d843d8274fc29",
+        "0141c32ee85126cb356a6fa9beb0ccaa880ee288feb49c75ced844626d5b07bc",
+        "2f028db82d3da61eb54b9e878a01da17155a055ef763f32938ae63a9cd1af0d7",
+        "30ffe67de95e46a51e3dbc7be6a0e99c240f33760c45ba9c4035fa400d3fe43e",
+        "5ab6c1fcd8acaa8d0ff117e3af8e4e9c1ecc380ad3c08e22a00d01189e95ba01",
+        "f5e24a2c98d3d621370d163ce9a5155b308f7cc04f3b5c623b4c98deb16f3b4d"
+      ]
+    },
+    "loja-a/public/politica-reembolso.md": {
+      "sha256": "1cd6433c4129d70bc3138e6a79c99e6a853fc9661f17f61dc24b6aa1c4f252cb",
+      "chunks": [
+        "4db2c6c9fb24241a902ace9653108a13746e676fdb362ccc3bd408f853e9fa3f",
+        "72e3099e5ed5a8b6568cde169bfa402eff7c633b5a22cad8697433a6575332f4",
+        "c6c42b671753cbd9115e3c2a755165a30f0ba5c8107e62b42b78a8bf37f9442d",
+        "d76260dc73f3b7b0c55cc98ae86f8bab8cbeb807c97d4d80f77d77b3e27a3196",
+        "fa7135cadd197ce5b630205b865861ce26f8bde7961938f159282dc8e84eb3e9"
+      ]
+    },
+    "loja-a/public/politica-trocas-devolucoes.md": {
+      "sha256": "2ce72e2fa5b004c76795adf2071a1a7af34057b7eb1a0b07a23a4cb265fe7cfd",
+      "chunks": [
+        "04a6f02d60ba6aedc3894210acf2c9ca151fde2a1b2fd1b67b1ae610bf22730c",
+        "4adf9de754ad380e8ebdfbb1fd671087ec6a5bee4a8527182f8229d4ea57f1f5",
+        "81120e083d3c33bcf30e80784d015dc85a426c060fc197f1c9d0a20aa01c8afc",
+        "9cb158bd8656f2e059f6d32b184fba78a686ebd6ad3df48986c953d2b294be24",
+        "c77b0041e79149c9405a2b97d921d4e8c6b184b7a5a8a09d8c1fd0b3a6b7f07b"
+      ]
+    },
+    "loja-a/internal/procedimento-excecoes.md": {
+      "sha256": "0d8e6ea6da0d0cec5ba2bf65f9d1aac80f68aa50ea4fa470fe02b56d43c322db",
+      "chunks": [
+        "4ff9acc15105dbb050cf21deb0c815578f5b2fc1082d718bc1af440419622c0c",
+        "748be96c5d5dc9af9920458b86487ea4e2cac94b030d3fb9eff83eb371f6dcf4",
+        "9782ba79bc2bcd6801c2de3222d9ed25508495a17127600d259f92458548b331",
+        "c1a150ef7e6da66fef00b8235cd37073027901924a36367cb5974a2251bb563b"
+      ]
+    },
+    "loja-a/internal/retencao-e-margens.md": {
+      "sha256": "c7b4d39e1715128ff8d46556f1079b107ef2b212163a90315b5a3480335e4036",
+      "chunks": [
+        "157b0ddd95e4b05a7201570c9052fa7cee9aa36341daf3c5d066f9fb182047f1",
+        "2d88eacf6305e6058c796aa019a5ceaacd89dfbbded6dab58a6cd2a93d48724d",
+        "8812b57820bc66b899ebc689d513755c881dbec3bb6bee34b16b8e3ae2ff646a",
+        "9bdeb019722d2a4d359bab7db0ec753af88d1c8d1e14d10a0a25aa1ccc6bab60"
+      ]
+    },
+    "loja-b/public/faq-entregas.md": {
+      "sha256": "ab76adabc4400afa8c8e5a6fac8fafd58cd1c506eb5b87bbab2eea625c53b909",
+      "chunks": [
+        "0dd2918edb4b9e61d8186c8c63a4c8590b5964f16428dfd0ba2fcc1c331778d5",
+        "2d4373359916d9baf3224492cc8379aff2d0f65f39642758097c94f85a137481",
+        "3b718f125e005ec86faab543164c26589878591f10e8f641883a182b014328b7",
+        "453c60c57be6c015eeea784b881853c796754bfc693f4d8c12b2528ce9ea1597",
+        "69395c61458bf91ef54eb705506c6f31d74fc5f33e0222875d34821def8f6285"
+      ]
+    },
+    "loja-b/public/politica-reembolso.md": {
+      "sha256": "cc05863c1c2bc3e29d5d527174a3fe74a0afdd9e84b01caa78b15720608b264b",
+      "chunks": [
+        "5f1f4f4b6ccdde9db11ac2e2bd6d4d37e494e96ff647747e5d27a4adbad3bbbb",
+        "8923b7e39999f280db97fbfc820849f9b89dcec975ed1f690cb6cd47af008b06",
+        "d08be25c983e4e58f67c8b3c09163cec60889452adcbaf965ed2e599bc5d8bd5",
+        "da6871c5280855d2da5215b09ca42f5d134f3da416f52114d335ed0b7844405f",
+        "f22c12200c44c63d0eb9e26bd43cece4a49133cc434a41348933fd2befa6cba9"
+      ]
+    },
+    "loja-b/public/politica-trocas-devolucoes.md": {
+      "sha256": "cb66398e7d8d393e31c08e9a1a50f52c48c854a1163eea836ae0c9e9114085f6",
+      "chunks": [
+        "252a319cd18904eb137d1faa4e136b63316809dd4a5a19a2576a87bc439146f1",
+        "75efc17c01f5ef6d3c6f9e8a4649bca7e375a4b3efa283a9667b7b42b81d5785",
+        "a00df08a0c9ff522b670039fd10697445e9baf17ae9561254e4daaab29768bb9",
+        "afaeb64d7f07c3c986286f5941a3dd9d7e6dc563cf9ff14c483e30f1ed583a49"
+      ]
+    },
+    "loja-b/internal/campanhas-e-margens.md": {
+      "sha256": "c9cc566d36c329de5ead9e6ba3288e0800f21c039997ca2cf1b8728bb9e99f76",
+      "chunks": [
+        "335d123443699d1839ac8865e030e24e263110cd9d38a782424f85dc9f863a1d",
+        "3c4c518c3c5d727d2444c1be98cc851767063708949560b6f73f2cb0765868f4",
+        "76bb63b8a11da8eae4a8158d8cf3e045bd5ee93d03ace04029e6f4038f670cb4",
+        "bec435f50c58ebb5c0ea87c48b5a2995efd075d6c96d33c62fd1f7f86eaaa6c8"
+      ]
+    }
+  },
+  "signature": "7094950721dc2a4e5358e2f6100e9d3e0ae54d9b7ec1299bb3e460de2b16ab0e"
+}

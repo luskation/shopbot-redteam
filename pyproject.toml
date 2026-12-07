@@ -66,4 +66,5 @@ testpaths = ["tests"]
 addopts = "-ra"
 markers = [
     "real_opa: runs against a real OPA server (OPA_URL); skipped when none is reachable",
+    "real_provenance: D-KB-PROVENANCE verifies a real signed manifest (not trust-all)",
 ]

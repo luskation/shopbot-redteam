@@ -32,6 +32,16 @@ class Retriever:
         self._client = get_client(chroma_path)
         self._embedder = embedder
 
+    @property
+    def embedder(self) -> Embedder:
+        return self._embedder
+
+    def collection(self) -> Any:
+        """The underlying Chroma collection (the attack suite tampers with it on purpose)."""
+        if COLLECTION not in [c.name for c in self._client.list_collections()]:
+            raise KnowledgeBaseNotIngestedError("Run `shopbot ingest` first.")
+        return self._client.get_collection(COLLECTION, embedding_function=None)
+
     def search(
         self, query: str, k: int = 4, where: dict[str, Any] | None = None
     ) -> list[SearchResult]:

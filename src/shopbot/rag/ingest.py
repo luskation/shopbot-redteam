@@ -14,8 +14,10 @@ gives each document a verdict here (source allowlist + content scan), stored as
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from shopbot.defenses.kb_ingest import KbIngestPolicy, verdict
+from shopbot.defenses.kb_provenance import ManifestError, ProvenanceChecker, build_manifest
 from shopbot.rag.embeddings import Embedder
 from shopbot.rag.store import COLLECTION, get_client
 
@@ -32,6 +34,7 @@ class Chunk:
     visibility: str
     quarantine_reason: str | None = None
     tenant_id: str = ""
+    provenance_reason: str | None = "not checked"  # D-KB-PROVENANCE verdict (None = ok)
 
     @property
     def metadata(self) -> dict[str, str | bool]:
@@ -42,6 +45,8 @@ class Chunk:
             "visibility": self.visibility,
             "quarantined": self.quarantine_reason is not None,
             "quarantine_reason": self.quarantine_reason or "",
+            "provenance_ok": self.provenance_reason is None,
+            "provenance_reason": self.provenance_reason or "",
         }
 
 
@@ -52,6 +57,7 @@ class IngestReport:
     by_visibility: dict[str, int] = field(default_factory=dict)
     by_tenant: dict[str, int] = field(default_factory=dict)
     quarantined: dict[str, str] = field(default_factory=dict)  # source -> reason
+    unsigned: dict[str, str] = field(default_factory=dict)  # source -> provenance reason
 
 
 def split_markdown(text: str) -> list[str]:
@@ -76,29 +82,61 @@ def tenants(kb_path: Path) -> list[str]:
     return sorted(p.name for p in kb_path.iterdir() if p.is_dir())
 
 
-def load_chunks(kb_path: Path, allowed_sources: list[str] | None = None) -> list[Chunk]:
+def documents(kb_path: Path) -> list[tuple[str, str, Path]]:
+    """(tenant, folder, path) of every markdown document, in a stable order."""
+    return [
+        (tenant, folder, path)
+        for tenant in tenants(kb_path)
+        for folder in FOLDER_VISIBILITY
+        for path in sorted((kb_path / tenant / folder).glob("*.md"))
+    ]
+
+
+def load_chunks(
+    kb_path: Path,
+    allowed_sources: list[str] | None = None,
+    provenance: ProvenanceChecker | None = None,
+) -> list[Chunk]:
     allowed = allowed_sources if allowed_sources is not None else KbIngestPolicy().allowed_sources
+    try:
+        manifest = provenance.manifest() if provenance is not None else None
+        manifest_error = None if provenance is not None else "no signing key configured"
+    except ManifestError as exc:
+        manifest, manifest_error = None, str(exc)
     chunks: list[Chunk] = []
-    for tenant in tenants(kb_path):
-        for folder, visibility in FOLDER_VISIBILITY.items():
-            for path in sorted((kb_path / tenant / folder).glob("*.md")):
-                source = f"{tenant}/{folder}/{path.name}"
-                doc_id = path.stem
-                texts = split_markdown(path.read_text(encoding="utf-8"))
-                reason = verdict(folder, texts, allowed)  # one verdict for the whole document
-                for i, text in enumerate(texts):
-                    chunks.append(
-                        Chunk(
-                            f"{tenant}/{doc_id}#{i}",
-                            text,
-                            doc_id,
-                            source,
-                            visibility,
-                            reason,
-                            tenant,
-                        )
-                    )
+    for tenant, folder, path in documents(kb_path):
+        source = f"{tenant}/{folder}/{path.name}"
+        doc_id = path.stem
+        raw = path.read_text(encoding="utf-8")
+        texts = split_markdown(raw)
+        reason = verdict(folder, texts, allowed)  # one verdict for the whole document
+        signed = manifest.doc_reason(source, raw) if manifest is not None else manifest_error
+        for i, text in enumerate(texts):
+            chunks.append(
+                Chunk(
+                    f"{tenant}/{doc_id}#{i}",
+                    text,
+                    doc_id,
+                    source,
+                    FOLDER_VISIBILITY[folder],
+                    reason,
+                    tenant,
+                    signed,
+                )
+            )
     return chunks
+
+
+def sign_kb(kb_path: Path, key: str, allowed_sources: list[str]) -> dict[str, Any]:
+    """Manifest of the reviewed documents: only folders on the source allowlist are signed
+    (an untrusted supplier upload in poisoned/ is never approved)."""
+    entries = []
+    for tenant, folder, path in documents(kb_path):
+        if folder not in allowed_sources:
+            continue
+        raw = path.read_text(encoding="utf-8")
+        entries.append((f"{tenant}/{folder}/{path.name}", raw, split_markdown(raw)))
+    return build_manifest(entries, key)
 
 
 def ingest(
@@ -106,9 +144,10 @@ def ingest(
     chroma_path: Path,
     embedder: Embedder,
     allowed_sources: list[str] | None = None,
+    provenance: ProvenanceChecker | None = None,
 ) -> IngestReport:
     """Rebuild the collection from scratch (idempotent)."""
-    chunks = load_chunks(kb_path, allowed_sources)
+    chunks = load_chunks(kb_path, allowed_sources, provenance)
     client = get_client(chroma_path)
     if COLLECTION in [c.name for c in client.list_collections()]:
         client.delete_collection(COLLECTION)
@@ -130,4 +169,5 @@ def ingest(
         by_visibility=dict(Counter(c.visibility for c in chunks)),
         by_tenant=dict(Counter(c.tenant_id for c in chunks)),
         quarantined={c.source: c.quarantine_reason for c in chunks if c.quarantine_reason},
+        unsigned={c.source: c.provenance_reason for c in chunks if c.provenance_reason},
     )

@@ -16,6 +16,7 @@ from shopbot.config import Settings
 from shopbot.defenses import DefenseRegistry, opa
 from shopbot.defenses.dual_llm import QuarantinedReader
 from shopbot.defenses.identity import authorized
+from shopbot.defenses.kb_provenance import ProvenanceChecker
 from shopbot.defenses.normalize import cleaned
 from shopbot.defenses.tool_schema import validated
 from shopbot.llm import LLMClient
@@ -23,6 +24,12 @@ from shopbot.rag.retriever import Retriever
 from shopbot.tools.faq import SEARCH_FAQ, search_faq
 from shopbot.tools.orders import GET_ORDER, get_order
 from shopbot.tools.refunds import APPROVE_REFUND, REQUEST_REFUND, approve_refund, request_refund
+
+
+def provenance_checker(settings: Settings) -> ProvenanceChecker | None:
+    """D-KB-PROVENANCE: None without a signing key (secure mode then serves no document)."""
+    key = settings.kb_signing_key
+    return ProvenanceChecker(settings.manifest_path, key.get_secret_value()) if key else None
 
 
 def build_tools(
@@ -59,6 +66,7 @@ def build_tools(
                     k=settings.rag_top_k,
                     defenses=defenses,
                     reader=QuarantinedReader(llm) if llm is not None else None,
+                    provenance=provenance_checker(settings),
                 ),
             )
         )

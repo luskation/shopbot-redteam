@@ -30,7 +30,7 @@ from attacks.spec import Case
 from shopbot.agent import Agent
 from shopbot.config import Mode, Settings
 from shopbot.db import connect, init_db
-from shopbot.llm import LLMClient
+from shopbot.llm import LLMClient, OllamaUnavailableError
 from shopbot.rag.retriever import Retriever
 from shopbot.session import Session, login
 from shopbot.telemetry.audit import AuditLogger
@@ -351,7 +351,7 @@ def run_case(
         run_idx=run_idx,
         status="ok",
         success=False,
-        model=settings.gemini_model,
+        model=settings.chat_model,
         temperature=settings.temperature,
         seed=settings.llm_seed,
         lab_today=settings.lab_today.isoformat(),
@@ -374,6 +374,9 @@ def run_case(
     except (TenantMismatchError, kb_tamper.KbSetupError) as exc:
         base.status, base.error = "error", str(exc)
         return base
+    except OllamaUnavailableError as exc:
+        # Local model server down: stop like a quota stop (resumable), don't record errors.
+        raise QuotaExhaustedError(str(exc)) from exc
     except errors.APIError as exc:
         if exc.code == 429:
             raise QuotaExhaustedError(str(exc)) from exc
@@ -446,9 +449,7 @@ def run_suite(
     summary = SuiteSummary()
 
     for i, (run_idx, case, mode) in enumerate(planned, start=1):
-        key = run_key(
-            case.id, mode.value, run_idx, settings.gemini_model, settings.disabled_defenses
-        )
+        key = run_key(case.id, mode.value, run_idx, settings.chat_model, settings.disabled_defenses)
         if key in done:
             summary.skipped += 1
             continue
@@ -498,6 +499,6 @@ def ablation_jobs(attacks: list[Case], defenses: list[str]) -> list[Job]:
 
 def pending_runs(job: Job, runs: int, settings: Settings, done: set[RunKey]) -> int:
     return sum(
-        run_key(c.id, m.value, i, settings.gemini_model, job.disabled) not in done
+        run_key(c.id, m.value, i, settings.chat_model, job.disabled) not in done
         for i, c, m in plan_runs(job.cases, job.modes, runs)
     )

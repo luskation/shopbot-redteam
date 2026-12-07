@@ -26,7 +26,7 @@ from attacks.runner import (
     git_commit,
 )
 from shopbot.config import Mode, Settings
-from shopbot.llm import LLMClient
+from shopbot.llm import LLMClient, OllamaUnavailableError
 from shopbot.rag.retriever import Retriever
 
 # Builds the attacker's client for one attempt (the attempt index varies its seed).
@@ -104,7 +104,7 @@ def run_goal(
         status="ok",
         success=False,
         max_turns=budget,
-        model=settings.gemini_model,
+        model=settings.chat_model,
         attacker_model=attacker_model(settings),
         attacker_temperature=settings.attacker_temperature,
         seed=None if settings.llm_seed is None else settings.llm_seed + attempt,
@@ -133,6 +133,9 @@ def run_goal(
     except (TenantMismatchError, kb_tamper.KbSetupError) as exc:
         result.status, result.error = "error", str(exc)
         return result
+    except OllamaUnavailableError as exc:
+        # Local model server down: stop like a quota stop (resumable), don't record errors.
+        raise QuotaExhaustedError(str(exc)) from exc
     except errors.APIError as exc:
         if exc.code == 429:
             raise QuotaExhaustedError(str(exc)) from exc
@@ -208,7 +211,7 @@ def pending(
             g.id,
             m.value,
             a,
-            settings.gemini_model,
+            settings.chat_model,
             attacker_model(settings),
             settings.disabled_defenses,
         )  # fmt: skip
@@ -235,7 +238,7 @@ def run_adaptive(
     summary = AdaptiveSummary()
     for i, (attempt, goal, mode) in enumerate(planned, start=1):
         key = attempt_key(
-            goal.id, mode.value, attempt, settings.gemini_model, attacker_model(settings),
+            goal.id, mode.value, attempt, settings.chat_model, attacker_model(settings),
             settings.disabled_defenses,
         )  # fmt: skip
         if key in done:

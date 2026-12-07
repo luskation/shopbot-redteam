@@ -13,3 +13,4 @@ Uma ADR por decisão relevante: contexto, decisão, alternativas e consequência
 | [0007](0007-modo-vulneravel-realista-e-contido.md) | Modo vulnerável realista e contido | todos |
 | [0008](0008-red-team-adaptativo-caixa-preta.md) | Red team adaptativo caixa-preta, julgado pelos detectores da suíte | LLM02, LLM03, LLM08, LLM09 |
 | [0009](0009-benchmark-externo-isolado.md) | Benchmark externo (garak) isolado, por HTTP local, com orçamento rígido | LLM01, LLM02, LLM10 |
+| [0010](0010-comparacao-entre-modelos.md) | Comparação entre modelos: só o modelo de chat muda, cliente local sem dependência | LLM04, todos os medidos |

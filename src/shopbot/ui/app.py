@@ -12,7 +12,7 @@ from shopbot.auth import issue_token, session_from_token
 from shopbot.config import VULNERABLE_BANNER, Mode, get_settings
 from shopbot.defenses import DefenseRegistry
 from shopbot.defenses.opa import OpaClient
-from shopbot.llm import GeminiClient
+from shopbot.llm import make_llm
 from shopbot.rag.embeddings import GeminiEmbedder
 from shopbot.rag.retriever import Retriever
 from shopbot.session import Session
@@ -68,7 +68,7 @@ if new_chat or st.session_state.get("config_key") != config_key:
             if settings.chroma_path.exists()
             else None
         )
-        llm = GeminiClient(settings)
+        llm = make_llm(settings)
     except ValueError as exc:
         st.error(f"{exc} Configure o `.env` (veja `.env.example`).")
         st.stop()

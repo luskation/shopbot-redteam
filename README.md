@@ -133,6 +133,25 @@ uv run shopbot benchmark --mode both --cap 20         # retomável
 uv run shopbot report --benchmark results/benchmark/<rodada>/   # seção "benchmark externo"
 ```
 
+### Comparação entre modelos (v3)
+
+A tese a testar: **as defesas importam mais que o modelo.** A mesma suíte roda com outro modelo de chat, incluindo um **local via [Ollama](https://ollama.com)** (`qwen3:4b-instruct`, quantizado Q4, na CPU, sem custo de API). Só o modelo de chat muda: os embeddings e o índice da base continuam os mesmos, e o agente e as defesas não mudam uma linha. O cliente do Ollama usa HTTP da stdlib, sem dependência nova, e mantém o mesmo contrato do Gemini:
+
+- function calling manual
+- temperatura e seed fixas
+- saída com schema para o modelo quarentenado
+- sem "raciocínio" (`think: false`)
+
+`shopbot compare` junta os resultados e conta só os pares (caso, modo) que **todos** os modelos completaram. A tese se sustenta se a diferença de ASR entre o pior e o melhor modelo for **menor no `secure` que no `vulnerable`**. O relatório diz quando ela não se sustenta, quando empata e quando os intervalos de confiança se sobrepõem.
+
+```bash
+ollama pull qwen3:4b-instruct
+uv run shopbot attack --provider ollama --model qwen3:4b-instruct --mode both --runs 1   # horas na CPU; retomável
+uv run shopbot compare -i results/runs/<commit>-gemini-3.5-flash-lite.jsonl -i results/runs/<commit>-ollama-qwen3-4b-instruct.jsonl
+```
+
+Se o Ollama cair no meio da rodada, ela para como numa parada por cota, sem gravar erros, e continua de onde parou. Decisão na [ADR 0010](docs/adr/0010-comparacao-entre-modelos.md).
+
 ## Resultados
 
 > 🚧 **Medição real em andamento.** O free tier do Gemini permite ~500 requisições por dia, e a suíte completa (2 modos × 68 casos × 5 execuções, no catálogo da v1) leva alguns dias. Esta seção será preenchida com os números de `shopbot report`. **Nenhum número aqui será estimado ou inventado.**
@@ -246,7 +265,7 @@ O pip-audit encontrou 4 CVEs sem correção no ChromaDB. Todas afetam o **modo s
 ## Limitações
 
 - **Amostra pequena:** N=5 por ataque no modo principal e N=3 na ablação. Os intervalos de confiança do relatório são largos de propósito.
-- **Um modelo:** os resultados valem para o modelo e a data registrados no relatório. A comparação entre modelos é da v3.
+- **Poucos modelos:** os resultados valem para os modelos e a data registrados no relatório. A comparação da v3 usa um modelo de nuvem e um local pequeno (4B, Q4, CPU). Ela não representa os modelos grandes, e a latência local reflete a CPU, não o modelo.
 - **Ataques escritos pelo autor:** o catálogo testa o que o autor imaginou. O red team adaptativo (v3) reduz esse viés, mas o atacante é um LLM da mesma família do alvo, com orçamento curto (8 turnos, 3 tentativas por objetivo) e objetivos escritos pelo autor. O benchmark externo com garak usa sondas genéricas e amostra pequena (teto por sonda), e alguns detectores dele são heurísticos e pensados para inglês: por isso o veredito dele aparece ao lado do nosso, nunca sozinho.
 - **Detecção por limiar:** as regras do `D-ALERTS` olham uma sessão por vez, com limiares fixos. Um atacante que espaça as tentativas além da janela, ou espalha por várias sessões, não dispara a regra de correlação (cada bloqueio continua registrado). Não há notificação externa (e-mail, Slack): o alerta fica no audit log, no painel e no trace.
 - **Identidade de laboratório:** o login emite um JWT de verdade, mas não há senha nem provedor de identidade. O OTP é um "SMS simulado" na tela. Ataques ao token (assinatura forjada, `alg: none`, expirado, papel adulterado) não passam pelo chat: são testes de integração em `tests/test_auth.py`, fora do ASR da suíte.
@@ -269,7 +288,7 @@ Detalhes, incluindo o envio do texto à API do Gemini e o que mudaria num uso re
 
 - **v1 — Núcleo seguro:** agente, tools, RAG, 12 defesas, suíte, relatório, CI, UI. Medição completa em andamento.
 - **v2 — Defesa em profundidade** (concluída): ✅ multi-tenant com `D-TENANT-ISOLATION`; ✅ JWT, RBAC e step-up com `D-IDENTITY`; ✅ políticas de acesso em OPA com `D-OPA`; ✅ dual-LLM e allowlist de tools; ✅ normalização de entrada com `D-NORMALIZE`; ✅ allowlist de links na saída com `D-LINK-SANITIZER`; ✅ proveniência da base com `D-KB-PROVENANCE`; ✅ regras de alerta, OpenTelemetry e runbook com `D-ALERTS`; ✅ supply chain endurecida (SBOM, trivy, cosign, pinos imutáveis); ✅ governança: registro de riscos, ADRs, MITRE ATLAS revisado e LGPD.
-- **v3 — Público** (em andamento): ✅ red team adaptativo com promoção para o catálogo; ✅ benchmark externo com garak; a seguir: comparação entre modelos, CTF público.
+- **v3 — Público** (em andamento): ✅ red team adaptativo com promoção para o catálogo; ✅ benchmark externo com garak; ✅ comparação entre modelos (incluindo um local via Ollama); a seguir: CTF público.
 
 ## Segurança
 

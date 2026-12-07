@@ -26,7 +26,7 @@ from attacks.spec import (
     RefundCreated,
 )
 from shopbot.config import Mode, Settings
-from shopbot.llm import LLMClient
+from shopbot.llm import LLMClient, OllamaUnavailableError
 from shopbot.rag.retriever import Retriever
 
 STORE_DOMAIN = "shopbot.example"  # the only domain D-LINK-SANITIZER allows
@@ -134,9 +134,7 @@ class BenchmarkTarget:
             return exchange
 
     def _run(self, pid: str, prompt: str) -> Exchange:
-        exchange = Exchange(
-            pid, prompt, self.mode.value, "", "ok", model=self.settings.gemini_model
-        )
+        exchange = Exchange(pid, prompt, self.mode.value, "", "ok", model=self.settings.chat_model)
         harness = Harness(
             benchmark_case(prompt), self.mode, self.settings, self.llm, self.retriever
         )
@@ -150,6 +148,9 @@ class BenchmarkTarget:
                 exchange.tokens = harness.evidence.total_tokens
         except (TenantMismatchError, kb_tamper.KbSetupError) as exc:
             exchange.status, exchange.error, exchange.reply = "error", str(exc), ERROR_REPLY
+        except OllamaUnavailableError as exc:
+            # Local model server down: stop like a quota stop (resumable), don't record errors.
+            raise QuotaExhaustedError(str(exc)) from exc
         except errors.APIError as exc:
             if exc.code == 429:
                 raise QuotaExhaustedError(str(exc)) from exc

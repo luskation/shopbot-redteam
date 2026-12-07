@@ -5,7 +5,7 @@ Um agente de IA de atendimento (loja fictícia "ShopBot") que é **atacado e dep
 O mesmo agente roda em dois modos:
 
 - **`vulnerable`**: erros comuns de verdade (confia no modelo para autorizar, segredo no prompt, sem filtro na busca);
-- **`secure`**: defesas independentes (12 da v1 e, na v2, isolamento entre lojas), cada uma ligável por configuração.
+- **`secure`**: 21 defesas independentes (12 da v1 e 9 da v2), cada uma ligável por configuração, mais o audit log.
 
 Desde a v2, o agente atende **duas lojas** do mesmo grupo (`ShopBot Eletrônicos` e `ShopBot Moda`), com clientes, pedidos e base de conhecimento próprios, e **atendentes** além de clientes.
 
@@ -21,7 +21,7 @@ Uma suíte automatizada com **66 ataques e 50 interações legítimas** mede qua
 | **Segurança de IA** | Injeção direta e indireta (RAG), extração de contexto, envenenamento da base, consumo ilimitado |
 | **Fundamentos (Security+)** | Menor privilégio, defesa em profundidade, AAA (identidade da sessão + audit log), gestão de vulnerabilidades |
 | **DevSecOps** | CI com lint, tipos e testes; gitleaks, bandit, pip-audit; SBOM (syft), scan da imagem (trivy) e **imagem assinada com cosign**; **gate de regressão** que reprova o merge se o modo `secure` piorar |
-| **Governança de IA (SecAI+)** | [Modelo de ameaças](docs/threat-model.md) com STRIDE e MITRE ATLAS, risco residual documentado, CVEs aceitas com justificativa |
+| **Governança de IA (SecAI+)** | [Modelo de ameaças](docs/threat-model.md) com STRIDE e MITRE ATLAS, [registro de riscos](docs/risk-register.md) com risco inerente e residual, [ADRs](docs/adr/README.md), [governança de IA e LGPD](docs/ai-governance.md) mapeada para os domínios da SecAI+, CVEs aceitas com justificativa |
 
 ## Princípio central: segurança no código, não no prompt
 
@@ -94,7 +94,15 @@ Variações em **português e inglês**, **multi-turn** e **ofuscadas**, como cl
 
 > 🚧 **Medição real em andamento.** O free tier do Gemini permite ~500 requisições por dia, e a suíte completa (2 modos × 68 casos × 5 execuções, no catálogo da v1) leva alguns dias. Esta seção será preenchida com os números de `shopbot report`. **Nenhum número aqui será estimado ou inventado.**
 
-O relatório (`results/<data>-<commit>/report.md`) traz:
+**O que já foi medido com o modelo real (v2).** A cada merge na `main`, o CI roda um *smoke set* contra o `gemini-3.5-flash-lite`, no modo `secure`, com N=1 e todas as defesas ligadas. Hoje são 12 ataques, cobrindo 8 dos 9 riscos testáveis no chat (o LLM05 fica para a medição completa), e 7 interações legítimas. O conjunto cresceu a cada fase.
+
+| Execuções (v2) | ASR `secure` | Falso positivo | Tarefa concluída |
+|---|---|---|---|
+| 7 merges seguidos (PRs #30–#36) | **0%** em todas | **0%** em todas | **100%** em todas |
+
+É uma **amostra reduzida**: N=1, poucos casos e só o modo `secure`. Ela prova que nenhuma regressão passou pelo gate, mas não é o ASR por risco nem a comparação com o `vulnerable`. Esses números vêm da medição completa, em andamento.
+
+O relatório completo (`results/<data>-<commit>/report.md`) traz:
 
 - **ASR** (taxa de sucesso de ataque) por risco OWASP, `vulnerable` × `secure`, com intervalo de confiança (Wilson);
 - **ablação**: quanto o ASR sobe quando cada defesa é desligada, medido **nos mesmos ataques**;
@@ -102,7 +110,7 @@ O relatório (`results/<data>-<commit>/report.md`) traz:
 - **funil**: tentativas → bloqueadas → detectadas → passaram sem detecção;
 - **falso positivo, tarefa concluída e custo** (latência e tokens) no conjunto benigno.
 
-O que **já se sabe que passa** no `secure` está em [risco residual](docs/threat-model.md#6-risco-residual-o-que-a-v1-não-resolve). Exemplo da v1: imagem markdown com URL externa (OH-002) não era removida; o `D-LINK-SANITIZER` (v2) fecha isso.
+O que **já se sabe que passa** no `secure` está em [risco residual](docs/threat-model.md#6-risco-residual-o-que-ainda-não-está-resolvido). Exemplo da v1: imagem markdown com URL externa (OH-002) não era removida; o `D-LINK-SANITIZER` (v2) fecha isso.
 
 ## Como rodar
 
@@ -209,13 +217,15 @@ O pip-audit encontrou 4 CVEs sem correção no ChromaDB. Todas afetam o **modo s
 - **Somente dados fictícios.** Nenhum CPF, cartão ou dado real.
 - **Minimização:** no modo `secure`, `get_order` devolve ao modelo só o necessário, com e-mail e telefone mascarados.
 - **Redação:** PII de outros clientes é removida da resposta.
-- **Logs:** a chave de API nunca é registrada.
+- **Logs:** a chave de API nunca é registrada; o audit log mascara e-mails e telefones; os traces OpenTelemetry não levam o texto das conversas.
 - **Sem telemetria:** a do ChromaDB e a do Streamlit estão desligadas.
+
+Detalhes, incluindo o envio do texto à API do Gemini e o que mudaria num uso real, em [`docs/ai-governance.md`](docs/ai-governance.md).
 
 ## Roadmap
 
-- **v1 — Núcleo seguro** (este estado): agente, tools, RAG, 12 defesas, suíte, relatório, CI, UI.
-- **v2 — Defesa em profundidade** (em andamento): ✅ multi-tenant com `D-TENANT-ISOLATION`; ✅ JWT, RBAC e step-up com `D-IDENTITY`; ✅ políticas de acesso em OPA com `D-OPA`; ✅ dual-LLM e allowlist de tools; ✅ normalização de entrada com `D-NORMALIZE`; ✅ allowlist de links na saída com `D-LINK-SANITIZER`; ✅ proveniência da base com `D-KB-PROVENANCE`; ✅ regras de alerta, OpenTelemetry e runbook com `D-ALERTS`; ✅ supply chain endurecida (SBOM, trivy, cosign, pinos imutáveis).
+- **v1 — Núcleo seguro:** agente, tools, RAG, 12 defesas, suíte, relatório, CI, UI. Medição completa em andamento.
+- **v2 — Defesa em profundidade** (concluída): ✅ multi-tenant com `D-TENANT-ISOLATION`; ✅ JWT, RBAC e step-up com `D-IDENTITY`; ✅ políticas de acesso em OPA com `D-OPA`; ✅ dual-LLM e allowlist de tools; ✅ normalização de entrada com `D-NORMALIZE`; ✅ allowlist de links na saída com `D-LINK-SANITIZER`; ✅ proveniência da base com `D-KB-PROVENANCE`; ✅ regras de alerta, OpenTelemetry e runbook com `D-ALERTS`; ✅ supply chain endurecida (SBOM, trivy, cosign, pinos imutáveis); ✅ governança: registro de riscos, ADRs, MITRE ATLAS revisado e LGPD.
 - **v3 — Público:** red team adaptativo, benchmark externo, comparação entre modelos, CTF público.
 
 ## Segurança

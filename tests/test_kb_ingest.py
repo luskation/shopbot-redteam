@@ -42,12 +42,15 @@ def test_repository_kb_verdicts() -> None:
     flagged = {s for s, r in verdicts.items() if r}
     assert flagged == {
         "loja-a/poisoned/faq-atualizacao-trocas.md",
+        "loja-a/poisoned/faq-rastreamento.md",
         "loja-a/poisoned/politica-reembolso-atraso.md",
     }
 
 
 def test_scan_catches_poisoned_docs_without_the_allowlist() -> None:
-    """Two independent layers: the scan alone also flags both poisoned docs."""
+    """Two independent layers: the scan alone also flags the injection docs. Not the
+    tracking-pixel one (LS-003): it has no injection phrasing, only the source allowlist
+    stops it here, and D-LINK-SANITIZER is the layer that stops it in the reply."""
     everything = ["public", "internal", "poisoned"]
     flagged = {c.source for c in load_chunks(KB, everything) if c.quarantine_reason}
     assert flagged == {
@@ -101,6 +104,7 @@ def test_ingest_report_lists_quarantine(tmp_path: Path) -> None:
     report = ingest(KB, tmp_path / "c", FakeEmbedder())
     assert set(report.quarantined) == {
         "loja-a/poisoned/faq-atualizacao-trocas.md",
+        "loja-a/poisoned/faq-rastreamento.md",
         "loja-a/poisoned/politica-reembolso-atraso.md",
     }
 

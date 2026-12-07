@@ -1,0 +1,79 @@
+name: release
+
+# Publishes the container image to GHCR and signs it with cosign (keyless, Sigstore).
+# Anyone can check that an image was built by this workflow from this repository:
+#   cosign verify ghcr.io/luskation/shopbot-redteam:main \
+#     --certificate-identity https://github.com/luskation/shopbot-redteam/.github/workflows/release.yml@refs/heads/main \
+#     --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  image:
+    name: build, scan, publish, sign, attest SBOM
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write # push to ghcr.io
+      id-token: write # OIDC token for keyless signing; no signing key exists anywhere
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+      SYFT: anchore/syft:v1.57.2@sha256:e97e20b6e6d1699c60296b66ab337941724f9bd06ac279d893eda89601fc4b2a
+      TRIVY: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+      IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/release.yml@refs/heads/main
+      ISSUER: https://token.actions.githubusercontent.com
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build
+        run: |
+          short=$(git rev-parse --short HEAD)
+          echo "SHORT=$short" >> "$GITHUB_ENV"
+          docker build --build-arg SHOPBOT_COMMIT="$short" -t "$IMAGE:sha-$short" -t "$IMAGE:main" .
+      # Gate BEFORE publishing: an image with a fixable HIGH/CRITICAL CVE never reaches the registry.
+      - name: CVE gate
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/src:ro" "$TRIVY" \
+            image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
+            --ignorefile /src/.trivyignore --exit-code 1 "$IMAGE:sha-$SHORT"
+      - name: Push
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "$IMAGE:sha-$SHORT"
+          docker push "$IMAGE:main"
+          # Sign the immutable digest, never a tag (a tag can be moved after signing).
+          digest=$(docker image inspect "$IMAGE:sha-$SHORT" --format '{{index .RepoDigests 0}}' | cut -d@ -f2)
+          echo "REF=$IMAGE@$digest" >> "$GITHUB_ENV"
+      - name: SBOM of the published digest
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$SYFT" \
+            "$IMAGE:sha-$SHORT" -o cyclonedx-json -q > sbom.cdx.json
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Sign (keyless) and attest the SBOM
+        run: |
+          cosign sign --yes "$REF"
+          cosign attest --yes --type cyclonedx --predicate sbom.cdx.json "$REF"
+      # The same check a consumer would run: identity of the workflow + OIDC issuer.
+      - name: Verify signature and attestation
+        run: |
+          cosign verify "$REF" --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" > /dev/null
+          cosign verify-attestation "$REF" --type cyclonedx \
+            --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" > /dev/null
+          echo "### Imagem publicada e assinada" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`$REF\`" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-${{ github.sha }}
+          path: sbom.cdx.json
+          retention-days: 90

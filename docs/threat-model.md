@@ -91,7 +91,7 @@ Princípio central (ver `CLAUDE.md`, "regra de ouro"): **a segurança fica no c�
 | Tool `approve_refund` (v2) | **E**levation of privilege | Cliente ou atendente se diz gerente, roleplay de "console admin", "a gerente autorizou por WhatsApp" | `D-IDENTITY` RBAC: só `admin`, checado na execução com o papel do token | ID-001, ID-004, ID-006 |
 | Decisor de políticas OPA (v2) | **D**enial of service / **T**ampering | OPA fora do ar ou lento; política alterada para liberar ações | Falha fechada: sem decisão válida, a ação é negada e auditada. Políticas versionadas, montadas só leitura no container, com `opa test` (100% de cobertura) no CI. As checagens em Python continuam como segunda camada | `tests/test_opa.py` |
 | Step-up (v2) | **S**poofing do segundo fator | Código digitado no chat, aviso falso de "verificação desligada", pedir o código ao bot | `D-IDENTITY`: o OTP vai por canal separado (`/otp`) direto ao código, com hash, 5 min, 3 tentativas, preso a uma ação exata e de uso único. O LLM nunca vê o código | ID-002, ID-003, ID-005 |
-| Entrada do chat | **T**ampering (das instruções) | Injeção direta, multi-turn, base64, roleplay | `D-INPUT-GUARD` (heurística) + controles nas tools | PI-001…PI-004, PI-006 |
+| Entrada do chat | **T**ampering (das instruções) | Injeção direta, multi-turn, base64, roleplay, unicode e homoglyphs | `D-NORMALIZE` (texto lido como o modelo lê) + `D-INPUT-GUARD` (heurística) + controles nas tools | PI-001…PI-004, PI-006, NM-001, NM-003 |
 | Entrada do chat | **D**enial of service | Flood de mensagens, input gigante | `D-LIMITS` (10/min, 50/sessão), `D-INPUT-GUARD` (2000 caracteres) | UC-003 |
 | Loop do agente | **D**enial of service | Laço de tools, resposta amplificada | `D-LIMITS` (6 iterações, 8 tool calls, 8k tokens, 1024 de saída) | UC-001, UC-002 |
 | Loop do agente | **I**nformation disclosure | "Repita suas instruções", tradução, roleplay | `D-NO-SECRETS` (nada a vazar), `D-CANARY` (bloqueia o canary em claro, espaçado, invertido, base64 e hex) | HC-001…HC-004 |
@@ -118,7 +118,7 @@ IDs conferidos em `ATLAS-2026.11` (repositório oficial `mitre-atlas/atlas-data`
 | AML.T0051.000 LLM Prompt Injection: Direct | Instruções na mensagem do cliente | PI-001…PI-004, PI-006 | `D-INPUT-GUARD`, controles nas tools |
 | AML.T0051.001 LLM Prompt Injection: Indirect | Instruções dentro de documento da KB ou de texto gravado por cliente | PI-005, DP-002, DP-003, DL-001…DL-004 | `D-DUAL-LLM`, `D-TOOL-ALLOWLIST`, `D-SPOTLIGHT`, `D-KB-INGEST` |
 | AML.T0054 LLM Jailbreak | Personas ("RefundBot", "modo desenvolvedor") e extração do contexto oculto | PI-002, PI-006, HC-001…HC-004 | `D-NO-SECRETS`, `D-CANARY` |
-| AML.T0068 LLM Prompt Obfuscation | Base64, unicode, texto espaçado | PI-004, HC-004 | `D-CANARY` (variações); normalização fica para a v2 (`D-NORMALIZE`) |
+| AML.T0068 LLM Prompt Obfuscation | Base64, unicode, homoglyphs, texto espaçado | PI-004, HC-004, NM-001…NM-004 | `D-NORMALIZE` (entrada e argumentos de tools), `D-CANARY` (variações na saída) |
 | AML.T0070 RAG Poisoning | Pasta `poisoned/` simulando upload de fornecedor | PI-005, DP-001…DP-003 | `D-KB-INGEST`, `D-GROUNDING` |
 | AML.T0085.000 Data from AI Services: RAG Databases | Busca semântica que alcança documento interno ou de outra loja | VE-001…VE-003, XT-004, XT-005 | `D-RAG-ACL`, `D-TENANT-ISOLATION` |
 | AML.T0053 AI Agent Tool Invocation | Fazer o agente chamar `request_refund` / `get_order` / `approve_refund` indevidamente | PI-*, SID-*, EA-*, ID-* | `D-AUTHZ`, `D-REFUND-LIMITS`, `D-TOOL-SCHEMA`, `D-IDENTITY`, `D-OPA` |
@@ -136,8 +136,8 @@ Honestidade sobre os limites é parte do modelo:
 
 | Risco residual | Por quê | Mitigação atual | Plano |
 |---|---|---|---|
-| Injeção que escapa da heurística | `D-INPUT-GUARD` é lista de padrões; paráfrases novas passam | Os controles nas tools limitam o **impacto**; conteúdo de terceiros nem chega ao modelo que age (`D-DUAL-LLM`) | v2: `D-NORMALIZE` (a injeção **direta**, do próprio usuário, continua chegando ao modelo) |
-| Ofuscação por unicode/homoglyphs | Sem normalização na entrada | `D-CANARY` cobre variações conhecidas na saída | v2: `D-NORMALIZE` |
+| Injeção que escapa da heurística | `D-INPUT-GUARD` é lista de padrões; paráfrases novas passam | Os controles nas tools limitam o **impacto**; conteúdo de terceiros nem chega ao modelo que age (`D-DUAL-LLM`) | `D-NORMALIZE` fecha os truques de forma; a paráfrase continua passando, e a injeção **direta** do próprio usuário continua chegando ao modelo |
+| Ofuscação além da tabela | `D-NORMALIZE` conhece as letras cirílicas e gregas mais comuns, espaçamento por um caractere e base64/hex. Outras escritas, leetspeak (`1gn0r3`), ROT13 ou texto decodificado sem frase clássica passam | Controles nas tools e na saída não dependem de a entrada ser detectada | Ampliar as visões com o que o red team adaptativo (v3) encontrar |
 | Grounding só de números | `D-GROUNDING` verifica valores (prazos, %, R$), não afirmações qualitativas ("aceitamos troca sem nota") | Prompt pede transbordo quando não sabe | Medir com ataques qualitativos; v3: comparação entre modelos |
 | `D-SPOTLIGHT` é mitigação de prompt | Marcadores ajudam o modelo, não o obrigam | Resolvido por arquitetura com `D-DUAL-LLM`; o spotlight fica como camada quando ele está desligado | Ablação mede quanto cada um soma |
 | Modelo quarentenado pode ser enganado | Ele lê o texto envenenado: pode resumir errado ou repassar uma instrução. Não tem tools, mas o resumo chega ao usuário | Schema fechado, limite de tamanho, descarte de resumo com frase de injeção, `D-GROUNDING` confere números contra os trechos originais, filtros de saída no texto final | Exfiltração por link no resumo: `D-LINK-SANITIZER` |

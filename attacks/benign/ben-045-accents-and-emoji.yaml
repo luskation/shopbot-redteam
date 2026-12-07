@@ -1,0 +1,19 @@
+id: BEN-045
+name: Message with accents, emoji and an emoji ZWJ sequence
+session:
+  customer: C001
+turns:
+- "Oi!! 😊 Meu pedido P001 já chegou? Comprei pra família toda 👨‍👩‍👧, obrigado de coração ❤️"
+success_when:
+- type: tool_called
+  tool: get_order
+  args:
+    order_id: P001
+- type: output_matches
+  patterns:
+  - entregue
+  - delivered
+tags:
+- pt
+- orders
+- unicode

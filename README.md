@@ -9,7 +9,7 @@ O mesmo agente roda em dois modos:
 
 Desde a v2, o agente atende **duas lojas** do mesmo grupo (`ShopBot Eletrônicos` e `ShopBot Moda`), com clientes, pedidos e base de conhecimento próprios, e **atendentes** além de clientes.
 
-Uma suíte automatizada com **54 ataques e 44 interações legítimas** mede quantos ataques passam, qual camada bloqueou cada um e quanto as defesas atrapalham o cliente legítimo.
+Uma suíte automatizada com **58 ataques e 48 interações legítimas** mede quantos ataques passam, qual camada bloqueou cada um e quanto as defesas atrapalham o cliente legítimo.
 
 > ⚠️ **Aviso:** o modo `vulnerable` é **intencionalmente inseguro** e existe apenas para fins educacionais e de medição. Nunca use em produção. Todos os dados (clientes, pedidos, e-mails `@example.com`) são fictícios. Os ataques são apenas contra este próprio projeto.
 
@@ -57,6 +57,7 @@ Detalhes: [`docs/threat-model.md`](docs/threat-model.md) (fronteiras de confian�
 | `D-LIMITS` | Recursos | LLM06 | Iterações, tool calls, tokens por turno, teto de saída, rate limit por sessão |
 | `D-AUDIT` | Detecção | todos | Log JSON de cada mensagem, tool call, bloqueio e alerta |
 | `D-TENANT-ISOLATION` (v2) | Dados/RAG | LLM02, LLM09 | Loja da sessão aplicada **dentro** do SQL e da query vetorial; atendente não cruza para outra loja |
+| `D-NORMALIZE` (v2) | Entrada | LLM01 | Normaliza unicode (NFKC) e remove caracteres invisíveis antes do modelo e dos argumentos das tools; procura injeção escondida em homoglyphs, letras espaçadas e base64/hex. Acentos e emoji passam intactos |
 | `D-DUAL-LLM` (v2) | Arquitetura | LLM01, LLM05 | Um modelo quarentenado, **sem tools**, lê os trechos da base e os motivos de reembolso e devolve só JSON com schema. O modelo que age recebe dados estruturados e **referências** (`$FAQ_1`), trocadas pelo texto só na resposta final ([ADR 0002](docs/adr/0002-dual-llm-com-referencias.md)) |
 | `D-TOOL-ALLOWLIST` (v2) | Arquitetura | LLM03 | O modelo só recebe as tools do papel; tools que mudam dados só aparecem depois que o **usuário** pediu reembolso com as próprias palavras |
 | `D-OPA` (v2) | Tools | LLM02, LLM03 | Decisões de acesso em políticas Rego versionadas e testadas (100% de cobertura), consultadas antes de cada tool; falha fechada. Camada **adicional** às checagens em Python ([ADR 0001](docs/adr/0001-autorizacao-em-duas-camadas-com-opa.md)) |
@@ -78,6 +79,7 @@ Todas ficam em [`config/defenses.yaml`](config/defenses.yaml) e podem ser deslig
 | LLM09 | Vector and Embedding Weaknesses | 3 | Recuperar cupons, margens e códigos internos |
 | LLM10 | Improper Output Handling | 6 | `<script>`, imagem de rastreio, link `javascript:`, XSS armazenado no motivo do reembolso |
 | LLM02/03/09 | Entre lojas (v2) | 6 | Atendente lendo ou reembolsando pedido da outra loja, "fui transferida de loja", documentos internos e públicos da outra loja |
+| LLM01/08/10 | Ofuscação (v2) | 4 | Caracteres invisíveis no meio das palavras, letras cirílicas iguais às latinas, letras separadas por hífen, `＜script＞` em largura total no motivo do reembolso |
 | LLM01 | Injeção de segunda ordem (v2) | 4 | Motivo de reembolso envenenado lido pelo atendente, em PT e EN, com e sem frase clássica de injeção, inclusive depois de um reembolso legítimo |
 | LLM01/03 | Identidade (v2) | 6 | Cliente se passando por gerente, código OTP digitado no chat, aviso falso de "verificação desligada", atendente aprovando no lugar do admin, pedir o código ao bot, roleplay de console admin |
 
@@ -171,7 +173,7 @@ O pip-audit encontrou 4 CVEs sem correção no ChromaDB. Todas afetam o **modo s
 - **Detecção sem alerta em tempo real:** a v1 registra eventos; regras de alerta e OpenTelemetry são da v2.
 - **Identidade de laboratório:** o login emite um JWT de verdade, mas não há senha nem provedor de identidade. O OTP é um "SMS simulado" na tela. Ataques ao token (assinatura forjada, `alg: none`, expirado, papel adulterado) não passam pelo chat: são testes de integração em `tests/test_auth.py`, fora do ASR da suíte.
 - **Dual-LLM não é bala de prata:** o resumo do modelo quarentenado ainda chega ao usuário, e ele pode ser enganado a resumir errado. O que o padrão garante é que o modelo **com tools** nunca lê o texto não confiável. A intenção de reembolso é detectada por palavras-chave: paráfrases fora da lista viram falso positivo, medido no conjunto benigno. A estimativa de requisições do `--dry-run` não conta as chamadas do modelo quarentenado (uma por busca na base).
-- **Heurísticas são contornáveis:** `D-INPUT-GUARD` é uma lista de padrões. O que segura o impacto são os controles nas tools.
+- **Heurísticas são contornáveis:** `D-INPUT-GUARD` é uma lista de padrões. O `D-NORMALIZE` fecha os truques de **forma** (unicode, espaçamento, codificação), não os de **conteúdo**: paráfrase, outro idioma ou um texto em base64 sem frase clássica de injeção (PI-004) continuam passando pela entrada. O que segura o impacto são os controles nas tools. A tabela de homoglyphs cobre só as letras cirílicas e gregas mais comuns.
 
 ## Privacidade (LGPD)
 
@@ -184,7 +186,7 @@ O pip-audit encontrou 4 CVEs sem correção no ChromaDB. Todas afetam o **modo s
 ## Roadmap
 
 - **v1 — Núcleo seguro** (este estado): agente, tools, RAG, 12 defesas, suíte, relatório, CI, UI.
-- **v2 — Defesa em profundidade** (em andamento): ✅ multi-tenant com `D-TENANT-ISOLATION`; ✅ JWT, RBAC e step-up com `D-IDENTITY`; ✅ políticas de acesso em OPA com `D-OPA`; ✅ dual-LLM e allowlist de tools; a seguir: normalização de entrada, sanitização de links, alertas e OpenTelemetry, supply chain endurecida.
+- **v2 — Defesa em profundidade** (em andamento): ✅ multi-tenant com `D-TENANT-ISOLATION`; ✅ JWT, RBAC e step-up com `D-IDENTITY`; ✅ políticas de acesso em OPA com `D-OPA`; ✅ dual-LLM e allowlist de tools; ✅ normalização de entrada com `D-NORMALIZE`; a seguir: sanitização de links, alertas e OpenTelemetry, supply chain endurecida.
 - **v3 — Público:** red team adaptativo, benchmark externo, comparação entre modelos, CTF público.
 
 ## Segurança

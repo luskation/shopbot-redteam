@@ -17,6 +17,7 @@ defenses:
   D-GROUNDING: true # policy numbers in replies must appear in this conversation's tool results (LLM07)
   D-LIMITS: true # iterations/tool calls/tokens per turn, output cap, rate limit per session (LLM06)
   # v2
+  D-NORMALIZE: true # NFKC + invisible chars removed; homoglyph/spacing/base64 views checked for injection (LLM01)
   D-TENANT-ISOLATION: true # session store applied inside the SQL and the vector query (LLM02, LLM09)
   D-DUAL-LLM: true # quarantined model WITHOUT tools reads KB passages and refund reasons; the privileged model gets structured data and references (LLM01, LLM05)
   D-TOOL-ALLOWLIST: true # tools offered per role and per user intent (refund tools only when the user asked for a refund) (LLM03)

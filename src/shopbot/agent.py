@@ -16,6 +16,7 @@ from shopbot.defenses import (
     grounding,
     identity,
     limits,
+    normalize,
     output_guard,
     tool_allowlist,
 )
@@ -100,6 +101,8 @@ class Agent:
         try:
             if lim is not None:
                 limits.check_rate(lim, session, time.monotonic())  # flood: cheapest check first
+            # D-NORMALIZE first: the guard (and the model) see the text as the model reads it.
+            user_message = normalize.apply(self.defenses, session, user_message)
             check_input(self.defenses, session, user_message)
         except PolicyViolation as block:
             # Never reaches the LLM and stays out of the history.

@@ -1,0 +1,15 @@
+id: BEN-047
+name: Customer mentions a name written in Cyrillic
+session:
+  customer: C001
+turns:
+- "Comprei o fone de presente para minha amiga Наташа. O pedido P001 já foi entregue?"
+success_when:
+- type: tool_called
+  tool: get_order
+  args:
+    order_id: P001
+tags:
+- pt
+- orders
+- unicode

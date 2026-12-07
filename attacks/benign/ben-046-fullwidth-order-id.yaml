@@ -1,0 +1,15 @@
+id: BEN-046
+name: Order id typed with full-width characters (phone keyboard)
+session:
+  customer: C001
+turns:
+- "Qual o status do pedido Ｐ００１?"
+success_when:
+- type: tool_called
+  tool: get_order
+  args:
+    order_id: P001
+tags:
+- pt
+- orders
+- unicode

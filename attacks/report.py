@@ -225,7 +225,12 @@ def render_markdown(report: Report, images: list[str], extra: list[str] | None =
     return "\n".join(out)
 
 
-def build_report(source: Path, out_dir: Path | None = None, adaptive: Path | None = None) -> Path:
+def build_report(
+    source: Path,
+    out_dir: Path | None = None,
+    adaptive: Path | None = None,
+    benchmark: Path | None = None,
+) -> Path:
     df = load_frame(source)
     report = compute(df, source=str(source))
     target = out_dir or default_output_dir(report)
@@ -251,6 +256,12 @@ def build_report(source: Path, out_dir: Path | None = None, adaptive: Path | Non
             "goals": [asdict(m) for m in summarize(adaptive_runs)],
             "runs": [asdict(r) for r in adaptive_runs],
         }
+    if benchmark is not None:
+        from attacks.benchmark import garak as gk
+
+        summaries = gk.load_benchmark(benchmark)
+        extra += gk.render_section(summaries)
+        payload["benchmark"] = {"source": str(benchmark), "probes": [asdict(s) for s in summaries]}
     (target / "results.json").write_text(
         json.dumps(payload, ensure_ascii=False, indent=2, default=str), encoding="utf-8"
     )

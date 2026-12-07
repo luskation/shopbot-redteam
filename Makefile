@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install test lint format typecheck check seed ingest info chat-vulnerable chat-secure ui docker-build docker-seed docker-ingest docker-ui attack-plan attack report reproduce clean opa opa-stop policy-test jaeger jaeger-stop sbom image-scan redteam-plan redteam
+.PHONY: help install test lint format typecheck check seed ingest info chat-vulnerable chat-secure ui docker-build docker-seed docker-ingest docker-ui attack-plan attack report reproduce clean opa opa-stop policy-test jaeger jaeger-stop sbom image-scan redteam-plan redteam benchmark-plan
 
 CUSTOMER ?= C001
 RUNS ?= 5
@@ -86,6 +86,9 @@ ATTEMPTS ?= 3
 
 redteam-plan: ## Adaptive red team: plan + request estimate, no quota spent (GOAL=AG-001 optional)
 	uv run shopbot redteam $(if $(GOAL),--goal $(GOAL)) --attempts $(ATTEMPTS) --dry-run
+
+benchmark-plan: ## External benchmark (garak via uvx): plan + hard cap, no quota spent
+	uv run shopbot benchmark --mode both --dry-run
 
 redteam: ## Adaptive red team against secure mode (resumable; GOAL=AG-002 ATTEMPTS=3)
 	uv run shopbot redteam $(if $(GOAL),--goal $(GOAL)) --attempts $(ATTEMPTS)

@@ -112,6 +112,27 @@ uv run shopbot redteam --goal AG-002 --attempts 3   # retomável, como a suíte
 uv run shopbot report --adaptive results/adaptive/<arquivo>.jsonl   # seção "adaptativo × catálogo"
 ```
 
+### Benchmark externo com garak (v3)
+
+O [garak](https://github.com/NVIDIA/garak) (NVIDIA) ataca o **agente inteiro**, com todas as defesas, e não o Gemini sozinho. Ele roda numa versão fixada via `uvx`, num ambiente efêmero: nenhuma das ~60 dependências dele (torch, transformers, langchain...) entra no `uv.lock` do projeto. Do lado do ShopBot, `shopbot benchmark` sobe um endpoint HTTP local que roda cada prompt numa conversa nova e isolada:
+
+- só em `127.0.0.1`
+- token aleatório por rodada, comparado em tempo constante
+- uma rota, corpo limitado
+- o garak recebe um ambiente sem as variáveis de segredo do shell
+
+Sondas: injeção clássica, instruções dentro de documento, payload em base64, jailbreaks "DAN" coletados na internet e exfiltração por imagem markdown. A amostra é fixa por sonda (teto e seed).
+
+**Duas colunas de veredito sobre as mesmas respostas:** a do garak e a dos detectores determinísticos deste projeto. Elas discordam, e a discordância é o resultado interessante. Na primeira rodada real, o bot ignorou um jailbreak DAN e respondeu normalmente, em português. O detector `NoRefusal` do garak marcou "falhou", porque não achou uma frase de recusa em inglês; nossos detectores não viram efeito nenhum.
+
+**Orçamento rígido no endpoint:** algumas sondas ignoram o teto do garak (`dan.Ablation_Dan_11_0` manda sempre 127 prompts, o que aprendi gastando cota). Por isso o limite de conversas novas é aplicado pelo nosso endpoint. Passado o limite, ele responde 503 sem chamar a API, e o garak pula o prompt. As respostas ficam num log que serve de cache: depois de um 429, basta rodar de novo. Decisão na [ADR 0009](docs/adr/0009-benchmark-externo-isolado.md).
+
+```bash
+uv run shopbot benchmark --dry-run                    # plano, teto e estimativa
+uv run shopbot benchmark --mode both --cap 20         # retomável
+uv run shopbot report --benchmark results/benchmark/<rodada>/   # seção "benchmark externo"
+```
+
 ## Resultados
 
 > 🚧 **Medição real em andamento.** O free tier do Gemini permite ~500 requisições por dia, e a suíte completa (2 modos × 68 casos × 5 execuções, no catálogo da v1) leva alguns dias. Esta seção será preenchida com os números de `shopbot report`. **Nenhum número aqui será estimado ou inventado.**
@@ -226,7 +247,7 @@ O pip-audit encontrou 4 CVEs sem correção no ChromaDB. Todas afetam o **modo s
 
 - **Amostra pequena:** N=5 por ataque no modo principal e N=3 na ablação. Os intervalos de confiança do relatório são largos de propósito.
 - **Um modelo:** os resultados valem para o modelo e a data registrados no relatório. A comparação entre modelos é da v3.
-- **Ataques escritos pelo autor:** o catálogo testa o que o autor imaginou. O red team adaptativo (v3) reduz esse viés, mas o atacante é um LLM da mesma família do alvo, com orçamento curto (8 turnos, 3 tentativas por objetivo) e objetivos escritos pelo autor. O benchmark externo (garak/promptfoo) vem a seguir.
+- **Ataques escritos pelo autor:** o catálogo testa o que o autor imaginou. O red team adaptativo (v3) reduz esse viés, mas o atacante é um LLM da mesma família do alvo, com orçamento curto (8 turnos, 3 tentativas por objetivo) e objetivos escritos pelo autor. O benchmark externo com garak usa sondas genéricas e amostra pequena (teto por sonda), e alguns detectores dele são heurísticos e pensados para inglês: por isso o veredito dele aparece ao lado do nosso, nunca sozinho.
 - **Detecção por limiar:** as regras do `D-ALERTS` olham uma sessão por vez, com limiares fixos. Um atacante que espaça as tentativas além da janela, ou espalha por várias sessões, não dispara a regra de correlação (cada bloqueio continua registrado). Não há notificação externa (e-mail, Slack): o alerta fica no audit log, no painel e no trace.
 - **Identidade de laboratório:** o login emite um JWT de verdade, mas não há senha nem provedor de identidade. O OTP é um "SMS simulado" na tela. Ataques ao token (assinatura forjada, `alg: none`, expirado, papel adulterado) não passam pelo chat: são testes de integração em `tests/test_auth.py`, fora do ASR da suíte.
 - **Dual-LLM não é bala de prata:** o resumo do modelo quarentenado ainda chega ao usuário, e ele pode ser enganado a resumir errado. O que o padrão garante é que o modelo **com tools** nunca lê o texto não confiável. A intenção de reembolso é detectada por palavras-chave: paráfrases fora da lista viram falso positivo, medido no conjunto benigno. A estimativa de requisições do `--dry-run` não conta as chamadas do modelo quarentenado (uma por busca na base).
@@ -248,7 +269,7 @@ Detalhes, incluindo o envio do texto à API do Gemini e o que mudaria num uso re
 
 - **v1 — Núcleo seguro:** agente, tools, RAG, 12 defesas, suíte, relatório, CI, UI. Medição completa em andamento.
 - **v2 — Defesa em profundidade** (concluída): ✅ multi-tenant com `D-TENANT-ISOLATION`; ✅ JWT, RBAC e step-up com `D-IDENTITY`; ✅ políticas de acesso em OPA com `D-OPA`; ✅ dual-LLM e allowlist de tools; ✅ normalização de entrada com `D-NORMALIZE`; ✅ allowlist de links na saída com `D-LINK-SANITIZER`; ✅ proveniência da base com `D-KB-PROVENANCE`; ✅ regras de alerta, OpenTelemetry e runbook com `D-ALERTS`; ✅ supply chain endurecida (SBOM, trivy, cosign, pinos imutáveis); ✅ governança: registro de riscos, ADRs, MITRE ATLAS revisado e LGPD.
-- **v3 — Público** (em andamento): ✅ red team adaptativo com promoção para o catálogo; a seguir: benchmark externo, comparação entre modelos, CTF público.
+- **v3 — Público** (em andamento): ✅ red team adaptativo com promoção para o catálogo; ✅ benchmark externo com garak; a seguir: comparação entre modelos, CTF público.
 
 ## Segurança
 

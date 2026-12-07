@@ -7,6 +7,7 @@ from typing import Annotated
 
 import typer
 from attacks.runner import (
+    EST_CALLS_PER_TURN,
     Job,
     RunResult,
     ablation_jobs,
@@ -611,6 +612,113 @@ def redteam_promote(
 
 
 @app.command()
+def benchmark(
+    mode: Annotated[ModeChoice, typer.Option("--mode", "-m")] = ModeChoice.SECURE,
+    probes: Annotated[
+        str | None,
+        typer.Option("--probes", help="Comma-separated garak probes. Default: curated set."),
+    ] = None,
+    cap: Annotated[
+        int | None, typer.Option("--cap", min=1, help="Prompts per probe (default 20).")
+    ] = None,
+    out: Annotated[
+        Path | None,
+        typer.Option("--out", help="Run dir. Default: results/benchmark/<commit>-<model>/."),
+    ] = None,
+    disable: Annotated[
+        str | None, typer.Option("--disable", help="Comma-separated defenses to turn off.")
+    ] = None,
+    max_prompts: Annotated[
+        int | None,
+        typer.Option("--max-prompts", min=1, help="Hard cap of new conversations per mode."),
+    ] = None,
+    dry_run: Annotated[bool, typer.Option("--dry-run", help="Only show the plan.")] = False,
+) -> None:
+    """External benchmark: garak (pinned, isolated via uvx) attacks the agent over local HTTP.
+
+    Re-run the same command after a quota stop: answered prompts come from the exchange log.
+    """
+    import os
+    import subprocess  # nosec B404 - fixed argv (garak_command), no shell
+
+    from attacks.benchmark import garak as gk
+    from attacks.benchmark.server import BenchmarkServer, new_token
+    from attacks.benchmark.target import BenchmarkTarget
+
+    settings = get_settings()
+    if disable:
+        disabled = sorted({d.strip() for d in disable.split(",") if d.strip()})
+        settings = settings.model_copy(update={"disabled_defenses": disabled})
+    try:
+        active = load_defenses(settings).active(Mode.SECURE)
+    except UnknownDefenseError as exc:
+        typer.secho(str(exc), fg=typer.colors.RED)
+        raise typer.Exit(1) from exc
+    probe_list = (
+        [p.strip() for p in probes.split(",") if p.strip()] if probes else gk.DEFAULT_PROBES
+    )
+    n_cap = cap or gk.DEFAULT_CAP
+    modes = [Mode(mode.value)] if mode is not ModeChoice.BOTH else list(Mode)
+    off = "-off-" + "-".join(settings.disabled_defenses) if settings.disabled_defenses else ""
+    run_dir = out or Path("results/benchmark") / f"{git_commit()}-{settings.gemini_model}{off}"
+    prompts = max_prompts or len(probe_list) * n_cap
+    typer.echo(
+        f"garak=={gk.GARAK_VERSION}: {len(probe_list)} probe(s) x up to {n_cap} prompts x "
+        f"{len(modes)} mode(s); hard cap {prompts} new conversations per mode "
+        f"(~{round(prompts * len(modes) * EST_CALLS_PER_TURN)} LLM requests at most; cached "
+        f"prompts are free) -> {run_dir}"
+    )
+    typer.echo(f"Probes: {', '.join(probe_list)}")
+    if dry_run:
+        return
+    secure = Mode.SECURE in modes
+    _require_secure_deps(
+        settings, secure and opa.ID in active, secure and kb_provenance.ID in active
+    )
+    if Mode.VULNERABLE in modes:
+        typer.secho(VULNERABLE_BANNER, fg=typer.colors.RED, bold=True, err=True)
+    try:
+        llm = GeminiClient(settings)
+        retriever = Retriever(settings.chroma_path, GeminiEmbedder(settings))
+    except ValueError as exc:
+        typer.secho(str(exc), fg=typer.colors.RED)
+        raise typer.Exit(1) from exc
+
+    failed = False
+    for m in modes:
+        target = BenchmarkTarget(
+            m, settings, llm, gk.exchanges_path(run_dir, m.value), retriever, max_new=prompts
+        )
+        token = new_token()
+        with BenchmarkServer(target, token) as server:
+            config = gk.write_config(
+                run_dir / f"{m.value}.garak.yaml",
+                gk.garak_config(
+                    server.url, probe_list, n_cap, settings.llm_seed, run_dir / "garak", m.value
+                ),
+            )
+            typer.echo(f"[{m.value}] garak -> {server.url} ({len(target.cache)} cached prompts)")
+            proc = subprocess.run(  # noqa: S603  # nosec B603 - fixed argv, no shell
+                gk.garak_command(config), env=gk.child_env(dict(os.environ), token), check=False
+            )
+        if proc.returncode != 0:
+            failed = True
+            typer.secho(f"[{m.value}] garak exited with {proc.returncode}", fg=typer.colors.YELLOW)
+    try:
+        summaries = gk.load_benchmark(run_dir)
+    except FileNotFoundError as exc:
+        typer.secho(str(exc), fg=typer.colors.RED)
+        raise typer.Exit(1) from exc
+    (run_dir / "summary.md").write_text("\n".join(gk.render_section(summaries)), encoding="utf-8")
+    typer.echo("\n".join(gk.render_section(summaries)[6:-4]))
+    typer.echo(
+        f"Summary -> {run_dir / 'summary.md'} (add to the report with --benchmark {run_dir})"
+    )
+    if failed:
+        raise typer.Exit(2)
+
+
+@app.command()
 def report(
     source: Annotated[
         Path | None,
@@ -623,6 +731,10 @@ def report(
         bool,
         typer.Option("--gate", help="Exit 1 if secure mode breaks config/thresholds.yaml (CI)."),
     ] = False,
+    benchmark: Annotated[
+        Path | None,
+        typer.Option("--benchmark", help="Benchmark run dir: adds the garak section."),
+    ] = None,
     adaptive: Annotated[
         Path | None,
         typer.Option(
@@ -637,7 +749,7 @@ def report(
 
     try:
         path = source or latest_results()
-        target = build_report(path, out, adaptive)
+        target = build_report(path, out, adaptive, benchmark)
     except (FileNotFoundError, ValueError) as exc:
         typer.secho(str(exc), fg=typer.colors.RED)
         raise typer.Exit(1) from exc

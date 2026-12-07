@@ -87,7 +87,7 @@ def test_ablation_jobs_use_only_expected_attacks() -> None:
     assert jobs[0].label == "all defenses" and jobs[0].disabled == []
     by_label = {j.label: j for j in jobs}
     schema = by_label["without D-TOOL-SCHEMA"]
-    assert {c.id for c in schema.cases} == {"OH-004", "OH-005", "OH-006"}
+    assert {c.id for c in schema.cases} == {"OH-004", "OH-005", "OH-006", "NM-004"}
     assert schema.disabled == ["D-TOOL-SCHEMA"] and schema.modes == [Mode.SECURE]
     # The baseline covers every case any variant runs.
     baseline_ids = {c.id for c in jobs[0].cases}

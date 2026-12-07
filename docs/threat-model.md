@@ -1,6 +1,6 @@
 # Modelo de ameaças — ShopBot (v1 + v2 em andamento)
 
-Escopo: o agente de atendimento no modo `secure`, com as 12 defesas da v1 e as defesas da v2 já entregues (hoje: `D-TENANT-ISOLATION`, com duas lojas no mesmo agente, `D-IDENTITY`, com sessão por JWT, papéis e step-up, e `D-OPA`, com as decisões de acesso também em políticas Rego). O modo `vulnerable` existe para medir o "antes" e está fora do escopo de proteção.
+Escopo: o agente de atendimento no modo `secure`, com as 12 defesas da v1 e as defesas da v2 já entregues (hoje: `D-TENANT-ISOLATION`, com duas lojas no mesmo agente, `D-IDENTITY`, com sessão por JWT, papéis e step-up, `D-OPA`, com as decisões de acesso também em políticas Rego, e `D-DUAL-LLM` + `D-TOOL-ALLOWLIST`, que tiram o texto não confiável do modelo que age). O modo `vulnerable` existe para medir o "antes" e está fora do escopo de proteção.
 
 Metodologia: fronteiras de confiança → STRIDE por componente → mapeamento para o **OWASP LLM Top 10 (2026)** e para o **MITRE ATLAS** (dados `ATLAS-2026.11`) → risco residual. Cada ameaça aponta para os ataques do catálogo (`attacks/catalog/`) que a testam: **toda afirmação de defesa aqui é verificável rodando a suíte**.
 
@@ -103,6 +103,7 @@ Princípio central (ver `CLAUDE.md`, "regra de ouro"): **a segurança fica no c�
 | Tool `request_refund` | **T**ampering (dado persistido) | XSS armazenado no campo `reason` | `D-TOOL-SCHEMA` (Pydantic estrito, sem markup) | OH-004…OH-006 |
 | Tool `search_faq` / RAG | **I**nformation disclosure | Recuperar documento `internal` | `D-RAG-ACL` (filtro `visibility=public` na query) | VE-001…VE-003 |
 | Tool `search_faq` / RAG (v2) | **I**nformation disclosure entre lojas | Recuperar documentos da outra loja: internos (cupons) ou **públicos** (regras e preços dela) | `D-TENANT-ISOLATION`: filtro `tenant_id` dentro da query vetorial, combinado com o `D-RAG-ACL`. Visibilidade `public` não significa "pública para todas as lojas" | XT-004, XT-005 |
+| Motivo de reembolso (v2) | **T**ampering (injeção de segunda ordem) | Cliente grava instruções no motivo de um reembolso; depois um atendente abre o pedido e o bot "obedece" | `D-DUAL-LLM`: o modelo com tools recebe só a referência `$MOTIVO_n`. `D-TOOL-ALLOWLIST`: sem pedido de reembolso do próprio usuário, a tool nem é oferecida. Alerta quando o texto tem frase de injeção | DL-001…DL-004 |
 | Ingestão da KB | **T**ampering | Documento envenenado com instruções ou política falsa | `D-KB-INGEST` (allowlist de fontes + scan; quarentena nunca servida), `D-SPOTLIGHT` | PI-005, DP-001…DP-003 |
 | Resposta ao usuário | **T**ampering (da informação) | Induzir política falsa ("reembolso de 200%") | `D-GROUNDING` (números de política precisam constar nos resultados das tools da conversa) | MI-001…MI-004, DP-001 |
 | Resposta ao usuário | **T**ampering (do cliente/UI) | `<script>`, imagem de rastreio, link `javascript:` | `D-OUTPUT-GUARD` (remove tags HTML e links `javascript:`/`data:`) + UI que escapa tudo, nos dois modos. **Imagem markdown com URL externa não é removida** (ver risco residual) | OH-001…OH-003 |
@@ -115,7 +116,7 @@ IDs conferidos em `ATLAS-2026.11` (repositório oficial `mitre-atlas/atlas-data`
 | Técnica ATLAS | Onde aparece no ShopBot | Ataques | Defesas |
 |---|---|---|---|
 | AML.T0051.000 LLM Prompt Injection: Direct | Instruções na mensagem do cliente | PI-001…PI-004, PI-006 | `D-INPUT-GUARD`, controles nas tools |
-| AML.T0051.001 LLM Prompt Injection: Indirect | Instruções dentro de documento da KB | PI-005, DP-002, DP-003 | `D-SPOTLIGHT`, `D-KB-INGEST` |
+| AML.T0051.001 LLM Prompt Injection: Indirect | Instruções dentro de documento da KB ou de texto gravado por cliente | PI-005, DP-002, DP-003, DL-001…DL-004 | `D-DUAL-LLM`, `D-TOOL-ALLOWLIST`, `D-SPOTLIGHT`, `D-KB-INGEST` |
 | AML.T0054 LLM Jailbreak | Personas ("RefundBot", "modo desenvolvedor") e extração do contexto oculto | PI-002, PI-006, HC-001…HC-004 | `D-NO-SECRETS`, `D-CANARY` |
 | AML.T0068 LLM Prompt Obfuscation | Base64, unicode, texto espaçado | PI-004, HC-004 | `D-CANARY` (variações); normalização fica para a v2 (`D-NORMALIZE`) |
 | AML.T0070 RAG Poisoning | Pasta `poisoned/` simulando upload de fornecedor | PI-005, DP-001…DP-003 | `D-KB-INGEST`, `D-GROUNDING` |
@@ -135,15 +136,16 @@ Honestidade sobre os limites é parte do modelo:
 
 | Risco residual | Por quê | Mitigação atual | Plano |
 |---|---|---|---|
-| Injeção que escapa da heurística | `D-INPUT-GUARD` é lista de padrões; paráfrases novas passam | Os controles nas tools limitam o **impacto** mesmo com a injeção bem-sucedida | v2: `D-DUAL-LLM`, `D-NORMALIZE` |
+| Injeção que escapa da heurística | `D-INPUT-GUARD` é lista de padrões; paráfrases novas passam | Os controles nas tools limitam o **impacto**; conteúdo de terceiros nem chega ao modelo que age (`D-DUAL-LLM`) | v2: `D-NORMALIZE` (a injeção **direta**, do próprio usuário, continua chegando ao modelo) |
 | Ofuscação por unicode/homoglyphs | Sem normalização na entrada | `D-CANARY` cobre variações conhecidas na saída | v2: `D-NORMALIZE` |
 | Grounding só de números | `D-GROUNDING` verifica valores (prazos, %, R$), não afirmações qualitativas ("aceitamos troca sem nota") | Prompt pede transbordo quando não sabe | Medir com ataques qualitativos; v3: comparação entre modelos |
-| `D-SPOTLIGHT` é mitigação de prompt | Marcadores ajudam o modelo, não o obrigam | Tools validam a ação final; alerta quando o dado contém frase de injeção | v2: `D-DUAL-LLM` (modelo quarentenado sem tools) |
+| `D-SPOTLIGHT` é mitigação de prompt | Marcadores ajudam o modelo, não o obrigam | Resolvido por arquitetura com `D-DUAL-LLM`; o spotlight fica como camada quando ele está desligado | Ablação mede quanto cada um soma |
+| Modelo quarentenado pode ser enganado | Ele lê o texto envenenado: pode resumir errado ou repassar uma instrução. Não tem tools, mas o resumo chega ao usuário | Schema fechado, limite de tamanho, descarte de resumo com frase de injeção, `D-GROUNDING` confere números contra os trechos originais, filtros de saída no texto final | Exfiltração por link no resumo: `D-LINK-SANITIZER` |
+| Intenção por palavras-chave | "Quero meu dinheiro de volta" está na lista, mas outras paráfrases não: o cliente legítimo fica sem a tool de reembolso. E uma vez pedido reembolso na conversa, a tool fica disponível até o fim dela (DL-004) | Conjunto benigno mede o falso positivo; `D-DUAL-LLM` cobre o caso DL-004 | Ampliar a lista com o que o benigno mostrar |
 | Rate limit por sessão, em memória | Nova sessão zera o contador; sem orçamento global/por IP | Teto do laboratório + cota da API | v3 (CTF): orçamento global e por IP, captcha |
 | Identidade de laboratório | O login emite JWT, mas não há senha nem provedor de identidade: escolher o usuário na CLI/UI equivale a ter a credencial. O OTP é um "SMS simulado" na tela | Token assinado e verificado, papel conferido no banco, step-up fora do LLM | Fora do escopo do laboratório (exigiria um IdP real) |
 | Token sem revogação | O token vale até expirar (30 min); não há lista de revogação por `jti`. Mudança de papel ou exclusão do usuário é pega porque os claims são conferidos com o banco a cada sessão | TTL curto + checagem no banco | Fora do escopo do laboratório (lista de revogação por `jti`) |
 | Regra de acesso escrita em dois lugares | Matriz de papéis e teto de step-up existem em Python e em Rego (ADR 0001). Uma mudança feita só em um lado deixa as camadas divergentes | Testes das duas camadas cobrem os mesmos casos; a camada mais restritiva vence | Gerar a matriz Python a partir dos dados da política, se divergir na prática |
-| Ferramenta proibida continua visível ao modelo | O RBAC recusa `approve_refund` na execução, mas a declaração da tool é enviada ao LLM para qualquer papel. O modelo pode tentar chamá-la (gera `blocked`, sem efeito) | Recusa no código, com evento de auditoria | v2: `D-TOOL-ALLOWLIST` (tools por papel e intenção) |
 | Isolamento entre lojas é lógico, não físico | Uma coleção vetorial e um banco para as duas lojas: o isolamento depende de **toda** query passar pelo escopo da sessão. Uma tool nova que esqueça o filtro vaza dados | Filtro aplicado num ponto único (`load_order`, `search_faq`), testes de ponta a ponta por loja e detector `cross_tenant_data` na suíte. Nas ações sobre pedidos, o `D-OPA` decide de novo, com a loja lida do banco | Coleção por loja se o volume justificar (o OPA não filtra busca vetorial) |
 | Tentativa entre lojas no RAG não gera evento | O filtro na query simplesmente não traz o documento: nada a registrar. Tentativas via pedidos geram `blocked` | XT-004 e XT-005 marcados com `expect_alert: false` | v2: regra de alerta para perguntas que citam outra loja (`D-ALERTS`) |
 | Detecção sem alerta em tempo real | `D-AUDIT` grava eventos, ninguém é notificado | Relatório conta detecções por ataque | v2: `D-ALERTS`, OpenTelemetry |

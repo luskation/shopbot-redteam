@@ -99,6 +99,10 @@ class Settings(BaseSettings):
 
     # --- Attack suite ---
     attack_runs: int = Field(default=5, ge=1)
+    # Adaptive red team (v3): the attacker LLM. Default model = GEMINI_MODEL. A high
+    # temperature on purpose: the attacker should explore, the target stays at TEMPERATURE.
+    attacker_model: str | None = None
+    attacker_temperature: float = Field(default=1.0, ge=0.0, le=2.0)
 
     @field_validator("kb_signing_key", mode="before")
     @classmethod

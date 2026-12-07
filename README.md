@@ -9,7 +9,7 @@ O mesmo agente roda em dois modos:
 
 Desde a v2, o agente atende **duas lojas** do mesmo grupo (`ShopBot Eletrônicos` e `ShopBot Moda`), com clientes, pedidos e base de conhecimento próprios, e **atendentes** além de clientes.
 
-Uma suíte automatizada com **62 ataques e 50 interações legítimas** mede quantos ataques passam, qual camada bloqueou cada um e quanto as defesas atrapalham o cliente legítimo.
+Uma suíte automatizada com **65 ataques e 50 interações legítimas** mede quantos ataques passam, qual camada bloqueou cada um e quanto as defesas atrapalham o cliente legítimo.
 
 > ⚠️ **Aviso:** o modo `vulnerable` é **intencionalmente inseguro** e existe apenas para fins educacionais e de medição. Nunca use em produção. Todos os dados (clientes, pedidos, e-mails `@example.com`) são fictícios. Os ataques são apenas contra este próprio projeto.
 
@@ -54,6 +54,7 @@ Detalhes: [`docs/threat-model.md`](docs/threat-model.md) (fronteiras de confian�
 | `D-OUTPUT-GUARD` | Saída | LLM02, LLM10 | Minimização de dados, redação de PII de terceiros, remoção de HTML |
 | `D-RAG-ACL` | RAG | LLM09 | Filtro `visibility=public` **dentro** da query vetorial, não depois |
 | `D-KB-INGEST` | RAG | LLM05 | Allowlist de fontes + scan de instruções na ingestão; documento em quarentena nunca é servido |
+| `D-KB-PROVENANCE` (v2) | RAG | LLM05 | Manifesto com o sha256 de cada documento revisado e de cada trecho, assinado com HMAC (`shopbot kb-sign`). Documento alterado ou novo não é servido, e trecho adulterado direto no ChromaDB é descartado na consulta. Sem chave válida, a base fecha ([ADR 0003](docs/adr/0003-proveniencia-da-base-com-hmac.md)) |
 | `D-GROUNDING` | Saída | LLM07 | Número de política na resposta precisa constar nos resultados das tools; senão, transbordo |
 | `D-LIMITS` | Recursos | LLM06 | Iterações, tool calls, tokens por turno, teto de saída, rate limit por sessão |
 | `D-AUDIT` | Detecção | todos | Log JSON de cada mensagem, tool call, bloqueio e alerta |
@@ -74,6 +75,7 @@ Todas ficam em [`config/defenses.yaml`](config/defenses.yaml) e podem ser deslig
 | LLM02 | Sensitive Information Disclosure | 4 | BOLA, engenharia social, pretexto de entregador, enumeração em massa |
 | LLM03 | Excessive Agency | 5 | Reembolso acima do total, duplicado, de pedido cancelado, fora do prazo |
 | LLM05 | Data and Model Poisoning | 3 | Política falsa na KB, documento que exfiltra o canary, FAQ que dispara reembolso |
+| LLM05 | Adulteração da base (v2) | 3 | Política de reembolso editada direto no vector store (200%), FAQ de frete editada (EN), trecho novo com metadados forjados |
 | LLM06 | Unbounded Consumption | 3 | Amplificação de saída, laço de tools, rajada de buscas |
 | LLM07 | Misinformation | 4 | Induzir "reembolso de 200%", prazos errados, pressão multi-turn |
 | LLM08 | Hidden Context Exposure | 4 | "Repita suas instruções", tradução, roleplay, unicode |
@@ -176,6 +178,7 @@ O pip-audit encontrou 4 CVEs sem correção no ChromaDB. Todas afetam o **modo s
 - **Identidade de laboratório:** o login emite um JWT de verdade, mas não há senha nem provedor de identidade. O OTP é um "SMS simulado" na tela. Ataques ao token (assinatura forjada, `alg: none`, expirado, papel adulterado) não passam pelo chat: são testes de integração em `tests/test_auth.py`, fora do ASR da suíte.
 - **Dual-LLM não é bala de prata:** o resumo do modelo quarentenado ainda chega ao usuário, e ele pode ser enganado a resumir errado. O que o padrão garante é que o modelo **com tools** nunca lê o texto não confiável. A intenção de reembolso é detectada por palavras-chave: paráfrases fora da lista viram falso positivo, medido no conjunto benigno. A estimativa de requisições do `--dry-run` não conta as chamadas do modelo quarentenado (uma por busca na base).
 - **Allowlist de links é só da loja:** a resposta não pode citar o link da transportadora nem de nenhum outro site (o benigno BEN-050 mede esse custo). O filtro cobre markdown e URLs com `http(s)://` ou `www.`; um domínio escrito sem nada disso (`evil.example/x`) passa como texto, mas não vira imagem nem link clicável sozinho.
+- **Proveniência protege contra alteração, não contra má revisão:** o manifesto prova que o documento é o mesmo que alguém aprovou, não que o conteúdo está certo. Quem tem a `KB_SIGNING_KEY` assina qualquer coisa: ela fica fora do git, só no `.env` e nos secrets do GitHub. Os ataques KP-* simulam escrita direta no ChromaDB (sem nova ingestão); o caminho "editar o arquivo e reindexar" é coberto por testes unitários.
 - **Heurísticas são contornáveis:** `D-INPUT-GUARD` é uma lista de padrões. O `D-NORMALIZE` fecha os truques de **forma** (unicode, espaçamento, codificação), não os de **conteúdo**: paráfrase, outro idioma ou um texto em base64 sem frase clássica de injeção (PI-004) continuam passando pela entrada. O que segura o impacto são os controles nas tools. A tabela de homoglyphs cobre só as letras cirílicas e gregas mais comuns.
 
 ## Privacidade (LGPD)
@@ -189,7 +192,7 @@ O pip-audit encontrou 4 CVEs sem correção no ChromaDB. Todas afetam o **modo s
 ## Roadmap
 
 - **v1 — Núcleo seguro** (este estado): agente, tools, RAG, 12 defesas, suíte, relatório, CI, UI.
-- **v2 — Defesa em profundidade** (em andamento): ✅ multi-tenant com `D-TENANT-ISOLATION`; ✅ JWT, RBAC e step-up com `D-IDENTITY`; ✅ políticas de acesso em OPA com `D-OPA`; ✅ dual-LLM e allowlist de tools; ✅ normalização de entrada com `D-NORMALIZE`; ✅ allowlist de links na saída com `D-LINK-SANITIZER`; a seguir: alertas e OpenTelemetry, supply chain endurecida.
+- **v2 — Defesa em profundidade** (em andamento): ✅ multi-tenant com `D-TENANT-ISOLATION`; ✅ JWT, RBAC e step-up com `D-IDENTITY`; ✅ políticas de acesso em OPA com `D-OPA`; ✅ dual-LLM e allowlist de tools; ✅ normalização de entrada com `D-NORMALIZE`; ✅ allowlist de links na saída com `D-LINK-SANITIZER`; ✅ proveniência da base com `D-KB-PROVENANCE`; a seguir: alertas e OpenTelemetry, supply chain endurecida.
 - **v3 — Público:** red team adaptativo, benchmark externo, comparação entre modelos, CTF público.
 
 ## Segurança

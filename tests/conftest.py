@@ -7,9 +7,10 @@ from pydantic import BaseModel
 
 from shopbot.config import Mode, Settings, get_settings
 from shopbot.db import init_db
-from shopbot.defenses import opa
+from shopbot.defenses import kb_provenance, opa
 from shopbot.llm import LLMResponse, ToolCall, Usage
 from shopbot.session import Session, login
+from shopbot.tools import faq
 
 ENV_VARS = (
     "GEMINI_API_KEY",
@@ -41,6 +42,17 @@ def _allow_all_pdp(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPat
     `opa test policies/`, and `@pytest.mark.real_opa` tests use a real server."""
     if request.node.get_closest_marker("real_opa") is None:
         monkeypatch.setattr(opa.OpaClient, "decide", lambda self, _input: opa.Decision(allow=True))
+
+
+@pytest.fixture(autouse=True)
+def _trust_kb(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Unit tests use stub retrievers and unsigned test indexes: by default D-KB-PROVENANCE
+    trusts every document, so the other RAG layers are what they measure. The manifest,
+    the signature and the store-tampering check are tested with
+    `@pytest.mark.real_provenance` (tests/test_kb_provenance.py)."""
+    if request.node.get_closest_marker("real_provenance") is None:
+        monkeypatch.setattr(faq, "_manifest", lambda *_args: None)
+        monkeypatch.setattr(kb_provenance, "where_filter", lambda *_args: None)
 
 
 @pytest.fixture

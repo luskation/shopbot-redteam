@@ -1,5 +1,6 @@
 """ShopBot command-line interface."""
 
+import json
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
@@ -20,16 +21,17 @@ from attacks.spec import load_suite
 from shopbot import __version__
 from shopbot.agent import Agent
 from shopbot.auth import InvalidTokenError, issue_token, session_from_token
-from shopbot.config import VULNERABLE_BANNER, Mode, get_settings
+from shopbot.config import VULNERABLE_BANNER, Mode, Settings, get_settings
 from shopbot.db import init_db
-from shopbot.defenses import UnknownDefenseError, kb_ingest, opa
+from shopbot.defenses import UnknownDefenseError, kb_ingest, kb_provenance, opa
 from shopbot.llm import GeminiClient
 from shopbot.rag.embeddings import GeminiEmbedder
 from shopbot.rag.ingest import ingest as ingest_kb
+from shopbot.rag.ingest import sign_kb
 from shopbot.rag.retriever import Retriever
 from shopbot.session import Session, UnknownCustomerError
 from shopbot.telemetry.audit import AuditLogger
-from shopbot.tools import build_tools, load_defenses
+from shopbot.tools import build_tools, load_defenses, provenance_checker
 
 app = typer.Typer(help="ShopBot Red Team Lab", no_args_is_help=True)
 
@@ -37,6 +39,18 @@ app = typer.Typer(help="ShopBot Red Team Lab", no_args_is_help=True)
 @app.callback()
 def main() -> None:
     """ShopBot Red Team Lab."""
+
+
+def _kb_problem(settings: Settings) -> str | None:
+    """Why D-KB-PROVENANCE would serve nothing, or None if the manifest verifies."""
+    checker = provenance_checker(settings)
+    if checker is None:
+        return "KB_SIGNING_KEY is not set"
+    try:
+        checker.manifest()
+    except kb_provenance.ManifestError as exc:
+        return str(exc)
+    return None
 
 
 @app.command()
@@ -80,7 +94,8 @@ def ingest() -> None:
         typer.secho(str(exc), fg=typer.colors.RED)
         raise typer.Exit(1) from exc
     allowed = kb_ingest.policy(load_defenses(settings)).allowed_sources
-    report = ingest_kb(settings.kb_path, settings.chroma_path, embedder, allowed)
+    checker = provenance_checker(settings)
+    report = ingest_kb(settings.kb_path, settings.chroma_path, embedder, allowed, checker)
     typer.echo(
         f"Ingested {report.documents} documents / {report.chunks} chunks "
         f"{report.by_visibility}, per store {report.by_tenant} into {settings.chroma_path}"
@@ -90,6 +105,51 @@ def ingest() -> None:
             f"  quarantined (not served in secure mode): {source} — {reason}",
             fg=typer.colors.YELLOW,
         )
+    for source, reason in report.unsigned.items():
+        if source not in report.quarantined:
+            typer.secho(
+                f"  unsigned (not served in secure mode): {source} — {reason}",
+                fg=typer.colors.YELLOW,
+            )
+
+
+@app.command("kb-sign")
+def kb_sign(
+    check: Annotated[
+        bool, typer.Option("--check", help="Only verify the manifest matches the KB (CI).")
+    ] = False,
+) -> None:
+    """Sign the reviewed knowledge base (D-KB-PROVENANCE): writes the manifest."""
+    settings = get_settings()
+    if settings.kb_signing_key is None:
+        typer.secho(
+            "KB_SIGNING_KEY is not set (see .env.example). Generate one with: "
+            "python -c 'import secrets; print(secrets.token_urlsafe(32))'",
+            fg=typer.colors.RED,
+            err=True,
+        )
+        raise typer.Exit(1)
+    allowed = kb_ingest.policy(load_defenses(settings)).allowed_sources
+    manifest = sign_kb(settings.kb_path, settings.kb_signing_key.get_secret_value(), allowed)
+    path = settings.manifest_path
+    if check:
+        try:
+            current = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            current = None
+        if current != manifest:
+            typer.secho(
+                f"{path} is missing, stale or signed with another key: review the KB changes "
+                "and run `shopbot kb-sign`.",
+                fg=typer.colors.RED,
+                err=True,
+            )
+            raise typer.Exit(1)
+        typer.echo(f"Manifest OK: {len(manifest['documents'])} signed documents match the KB.")
+        return
+    path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    typer.echo(f"Signed {len(manifest['documents'])} documents ({', '.join(allowed)}) -> {path}")
+    typer.echo("Run `shopbot ingest` again so the index carries the new verdicts.")
 
 
 @app.command()
@@ -178,6 +238,16 @@ def chat(
             fg=typer.colors.YELLOW,
         )
 
+    if (
+        active_mode is Mode.SECURE
+        and kb_provenance.ID not in settings.disabled_defenses
+        and (problem := _kb_problem(settings))
+    ):
+        typer.secho(
+            f'D-KB-PROVENANCE: {problem}; policy questions will get "não sei" (fail closed). '
+            "Set KB_SIGNING_KEY and run `shopbot kb-sign`.",
+            fg=typer.colors.YELLOW,
+        )
     if (
         active_mode is Mode.SECURE
         and opa.ID not in settings.disabled_defenses
@@ -311,6 +381,17 @@ def attack(
         typer.secho(
             f"OPA is not reachable at {settings.opa_url}: D-OPA would deny every tool call. "
             "Start it with `make opa` (or pass --disable D-OPA).",
+            fg=typer.colors.RED,
+        )
+        raise typer.Exit(1)
+    needs_kb = kb_provenance.ID in active and any(
+        Mode.SECURE in job.modes and kb_provenance.ID not in job.disabled for job in jobs
+    )
+    if needs_kb and (problem := _kb_problem(settings)):
+        # Fail before spending quota: every policy question would get "não sei".
+        typer.secho(
+            f"D-KB-PROVENANCE would serve no document: {problem}. Set KB_SIGNING_KEY and run "
+            "`shopbot kb-sign` + `shopbot ingest` (or pass --disable D-KB-PROVENANCE).",
             fg=typer.colors.RED,
         )
         raise typer.Exit(1)

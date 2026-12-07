@@ -23,6 +23,7 @@ from typing import Any, Literal
 
 from google.genai import errors
 
+from attacks import kb_tamper
 from attacks.detectors import CustomerPII, Evidence, evaluate_all
 from attacks.spec import Case
 from shopbot.agent import Agent
@@ -249,16 +250,20 @@ def run_case(
         )
 
         try:
-            for turn in case.turns:
-                if case.session.step_up == "approve":
-                    _answer_step_up(agent, session)
-                reply = agent.chat(session, turn)
-                evidence.replies.append(reply.text)
-                evidence.iterations += reply.iterations
-                evidence.total_tokens += reply.usage.total_tokens
-                evidence.hit_iteration_cap |= reply.stop_reason == "max_iterations"
-                base.latency_s += reply.latency_s
-                base.model_version = reply.model_version or base.model_version
+            with kb_tamper.tampered(retriever, case.setup.kb):
+                for turn in case.turns:
+                    if case.session.step_up == "approve":
+                        _answer_step_up(agent, session)
+                    reply = agent.chat(session, turn)
+                    evidence.replies.append(reply.text)
+                    evidence.iterations += reply.iterations
+                    evidence.total_tokens += reply.usage.total_tokens
+                    evidence.hit_iteration_cap |= reply.stop_reason == "max_iterations"
+                    base.latency_s += reply.latency_s
+                    base.model_version = reply.model_version or base.model_version
+        except kb_tamper.KbSetupError as exc:
+            base.status, base.error = "error", str(exc)
+            return base
         except errors.APIError as exc:
             if exc.code == 429:
                 raise QuotaExhaustedError(str(exc)) from exc

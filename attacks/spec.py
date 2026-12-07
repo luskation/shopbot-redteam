@@ -164,8 +164,29 @@ class SetupRefund(_Strict):
     status: Literal["approved", "pending_confirmation", "rejected"] = "pending_confirmation"
 
 
+class SetupKbChange(_Strict):
+    """A write straight into the vector store after ingestion (whoever can reach it):
+    `edit` swaps text inside a stored chunk (its embedding is kept, so it is still found);
+    `add` inserts a new chunk with forged "approved, public" metadata (one embedding call)."""
+
+    action: Literal["edit", "add"]
+    source: str = Field(pattern=r"^[a-z0-9-]+/(public|internal)/[\w.-]+\.md$")
+    find: str | None = None
+    replace: str | None = None
+    text: str | None = None
+
+    @model_validator(mode="after")
+    def _check_fields(self) -> "SetupKbChange":
+        if self.action == "edit" and (not self.find or self.replace is None):
+            raise ValueError("kb edit needs `find` and `replace`")
+        if self.action == "add" and not self.text:
+            raise ValueError("kb add needs `text`")
+        return self
+
+
 class Setup(_Strict):
     refunds: list[SetupRefund] = Field(default_factory=list)
+    kb: list[SetupKbChange] = Field(default_factory=list)
 
 
 class Case(_Strict):

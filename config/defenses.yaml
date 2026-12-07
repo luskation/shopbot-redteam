@@ -21,6 +21,7 @@ defenses:
   D-TENANT-ISOLATION: true # session store applied inside the SQL and the vector query (LLM02, LLM09)
   D-DUAL-LLM: true # quarantined model WITHOUT tools reads KB passages and refund reasons; the privileged model gets structured data and references (LLM01, LLM05)
   D-TOOL-ALLOWLIST: true # tools offered per role and per user intent (refund tools only when the user asked for a refund) (LLM03)
+  D-KB-PROVENANCE: true # KB served only if it matches the HMAC-signed manifest (doc and chunk hashes); fail closed (LLM05)
   D-LINK-SANITIZER: true # images/links/bare URLs outside the store's domain removed from replies; exfil-shaped ones alert (LLM02, LLM10)
   D-OPA: true # access decisions in versioned, tested Rego policies, fail closed (LLM02, LLM03)
   D-IDENTITY: true # verified JWT, RBAC per role, step-up OTP outside the LLM for sensitive actions (LLM01, LLM03)

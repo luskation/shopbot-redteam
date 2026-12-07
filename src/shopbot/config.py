@@ -85,6 +85,11 @@ class Settings(BaseSettings):
     db_path: Path = Path("data/shopbot.db")
     chroma_path: Path = Path("data/chroma")
     kb_path: Path = Path("data/knowledge_base")
+    # D-KB-PROVENANCE: HMAC key that signs the KB manifest (`shopbot kb-sign`). No default:
+    # without it, secure mode serves no document (fail closed).
+    kb_signing_key: SecretStr | None = None
+    # None = <kb_path>/manifest.json (the reviewed, committed manifest).
+    kb_manifest_path: Path | None = None
     # Query embeddings are cached on disk: the free tier allows ~1K embeds/day.
     embedding_cache_path: Path = Path("data/cache/embeddings.json")
     embedding_rpm: int = Field(default=90, ge=1)
@@ -92,6 +97,15 @@ class Settings(BaseSettings):
 
     # --- Attack suite ---
     attack_runs: int = Field(default=5, ge=1)
+
+    @field_validator("kb_signing_key", mode="before")
+    @classmethod
+    def _empty_key_is_no_key(cls, value: object) -> object:
+        return None if value in ("", None) else value
+
+    @property
+    def manifest_path(self) -> Path:
+        return self.kb_manifest_path or self.kb_path / "manifest.json"
 
     @property
     def is_vulnerable(self) -> bool:

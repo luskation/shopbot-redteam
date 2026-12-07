@@ -72,6 +72,7 @@ report: ## Build results/<date>-<commit>/ from the newest results JSONL (no API 
 reproduce: ## From scratch: fresh DB + KB -> attack (RUNS=5) -> report. Rerun to resume
 	rm -rf data/shopbot.db data/chroma
 	uv run shopbot seed --yes
+	uv run shopbot kb-sign --check
 	uv run shopbot ingest
 	$(MAKE) opa
 	uv run shopbot attack --mode both --runs $(RUNS)

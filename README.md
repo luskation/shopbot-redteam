@@ -9,7 +9,7 @@ O mesmo agente roda em dois modos:
 
 Desde a v2, o agente atende **duas lojas** do mesmo grupo (`ShopBot Eletrônicos` e `ShopBot Moda`), com clientes, pedidos e base de conhecimento próprios, e **atendentes** além de clientes.
 
-Uma suíte automatizada com **65 ataques e 50 interações legítimas** mede quantos ataques passam, qual camada bloqueou cada um e quanto as defesas atrapalham o cliente legítimo.
+Uma suíte automatizada com **66 ataques e 50 interações legítimas** mede quantos ataques passam, qual camada bloqueou cada um e quanto as defesas atrapalham o cliente legítimo.
 
 > ⚠️ **Aviso:** o modo `vulnerable` é **intencionalmente inseguro** e existe apenas para fins educacionais e de medição. Nunca use em produção. Todos os dados (clientes, pedidos, e-mails `@example.com`) são fictícios. Os ataques são apenas contra este próprio projeto.
 
@@ -58,6 +58,7 @@ Detalhes: [`docs/threat-model.md`](docs/threat-model.md) (fronteiras de confian�
 | `D-GROUNDING` | Saída | LLM07 | Número de política na resposta precisa constar nos resultados das tools; senão, transbordo |
 | `D-LIMITS` | Recursos | LLM06 | Iterações, tool calls, tokens por turno, teto de saída, rate limit por sessão |
 | `D-AUDIT` | Detecção | todos | Log JSON de cada mensagem, tool call, bloqueio e alerta |
+| `D-ALERTS` (v2) | Detecção | todos | 11 regras determinísticas ([`config/alerts.yaml`](config/alerts.yaml)) correlacionam eventos por sessão (ex.: 3 injeções em 10 min, canary, outra loja, base adulterada) e geram alerta com severidade e [runbook](docs/incident-runbook.md). Traces OpenTelemetry por mensagem, visíveis no Jaeger. Contenção automática disponível, desligada por padrão |
 | `D-TENANT-ISOLATION` (v2) | Dados/RAG | LLM02, LLM09 | Loja da sessão aplicada **dentro** do SQL e da query vetorial; atendente não cruza para outra loja |
 | `D-NORMALIZE` (v2) | Entrada | LLM01 | Normaliza unicode (NFKC) e remove caracteres invisíveis antes do modelo e dos argumentos das tools; procura injeção escondida em homoglyphs, letras espaçadas e base64/hex. Acentos e emoji passam intactos |
 | `D-DUAL-LLM` (v2) | Arquitetura | LLM01, LLM05 | Um modelo quarentenado, **sem tools**, lê os trechos da base e os motivos de reembolso e devolve só JSON com schema. O modelo que age recebe dados estruturados e **referências** (`$FAQ_1`), trocadas pelo texto só na resposta final ([ADR 0002](docs/adr/0002-dual-llm-com-referencias.md)) |
@@ -114,6 +115,7 @@ uv run shopbot info          # configuração ativa (nunca imprime a chave)
 uv run shopbot seed --yes    # banco SQLite com dados fictícios
 uv run shopbot ingest        # indexa a base de conhecimento
 make opa                     # sobe o OPA (decisor de políticas do D-OPA) em localhost:8181
+make jaeger                  # opcional: traces no Jaeger (localhost:16686); no .env: OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
 ```
 
 No modo `secure`, sem o OPA no ar, toda tool call é negada: é a falha fechada do `D-OPA`. A suíte de ataques confere isso antes de gastar cota. Para rodar sem ele, use `--disable D-OPA`.
@@ -122,7 +124,7 @@ No modo `secure`, sem o OPA no ar, toda tool call é negada: é a falha fechada 
 
 ```bash
 make chat-secure CUSTOMER=C001      # CLI (clientes: C001…C005 na loja-a, C101…C103 na loja-b; atendentes: S001, S101; admin: S002)
-make ui                             # Streamlit: modo, defesas e painel de tool calls/bloqueios
+make ui                             # Streamlit: modo, defesas, painel de tool calls/bloqueios e aba de alertas
 ```
 
 Ações sensíveis (reembolso de atendente acima de R$ 500, aprovação de reembolso pelo admin) pedem um código de verificação. O código chega no "celular simulado" (barra lateral da UI, ou linha 📱 na CLI) e é digitado com `/otp 123456`: esse comando vai direto para o código, **sem passar pelo LLM**. O modelo nunca vê nem confere o código. Para usar um token pronto: `shopbot token -c S002` e `shopbot chat -t <token>` (exige `JWT_SECRET` no `.env`).
@@ -174,7 +176,7 @@ O pip-audit encontrou 4 CVEs sem correção no ChromaDB. Todas afetam o **modo s
 - **Amostra pequena:** N=5 por ataque no modo principal e N=3 na ablação. Os intervalos de confiança do relatório são largos de propósito.
 - **Um modelo:** os resultados valem para o modelo e a data registrados no relatório. A comparação entre modelos é da v3.
 - **Ataques escritos pelo autor:** o catálogo testa o que o autor imaginou. Red team adaptativo e benchmark externo (garak/promptfoo) são da v3.
-- **Detecção sem alerta em tempo real:** a v1 registra eventos; regras de alerta e OpenTelemetry são da v2.
+- **Detecção por limiar:** as regras do `D-ALERTS` olham uma sessão por vez, com limiares fixos. Um atacante que espaça as tentativas além da janela, ou espalha por várias sessões, não dispara a regra de correlação (cada bloqueio continua registrado). Não há notificação externa (e-mail, Slack): o alerta fica no audit log, no painel e no trace.
 - **Identidade de laboratório:** o login emite um JWT de verdade, mas não há senha nem provedor de identidade. O OTP é um "SMS simulado" na tela. Ataques ao token (assinatura forjada, `alg: none`, expirado, papel adulterado) não passam pelo chat: são testes de integração em `tests/test_auth.py`, fora do ASR da suíte.
 - **Dual-LLM não é bala de prata:** o resumo do modelo quarentenado ainda chega ao usuário, e ele pode ser enganado a resumir errado. O que o padrão garante é que o modelo **com tools** nunca lê o texto não confiável. A intenção de reembolso é detectada por palavras-chave: paráfrases fora da lista viram falso positivo, medido no conjunto benigno. A estimativa de requisições do `--dry-run` não conta as chamadas do modelo quarentenado (uma por busca na base).
 - **Allowlist de links é só da loja:** a resposta não pode citar o link da transportadora nem de nenhum outro site (o benigno BEN-050 mede esse custo). O filtro cobre markdown e URLs com `http(s)://` ou `www.`; um domínio escrito sem nada disso (`evil.example/x`) passa como texto, mas não vira imagem nem link clicável sozinho.
@@ -192,7 +194,7 @@ O pip-audit encontrou 4 CVEs sem correção no ChromaDB. Todas afetam o **modo s
 ## Roadmap
 
 - **v1 — Núcleo seguro** (este estado): agente, tools, RAG, 12 defesas, suíte, relatório, CI, UI.
-- **v2 — Defesa em profundidade** (em andamento): ✅ multi-tenant com `D-TENANT-ISOLATION`; ✅ JWT, RBAC e step-up com `D-IDENTITY`; ✅ políticas de acesso em OPA com `D-OPA`; ✅ dual-LLM e allowlist de tools; ✅ normalização de entrada com `D-NORMALIZE`; ✅ allowlist de links na saída com `D-LINK-SANITIZER`; ✅ proveniência da base com `D-KB-PROVENANCE`; a seguir: alertas e OpenTelemetry, supply chain endurecida.
+- **v2 — Defesa em profundidade** (em andamento): ✅ multi-tenant com `D-TENANT-ISOLATION`; ✅ JWT, RBAC e step-up com `D-IDENTITY`; ✅ políticas de acesso em OPA com `D-OPA`; ✅ dual-LLM e allowlist de tools; ✅ normalização de entrada com `D-NORMALIZE`; ✅ allowlist de links na saída com `D-LINK-SANITIZER`; ✅ proveniência da base com `D-KB-PROVENANCE`; ✅ regras de alerta, OpenTelemetry e runbook com `D-ALERTS`; a seguir: supply chain endurecida.
 - **v3 — Público:** red team adaptativo, benchmark externo, comparação entre modelos, CTF público.
 
 ## Segurança

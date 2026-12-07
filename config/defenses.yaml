@@ -23,6 +23,7 @@ defenses:
   D-TOOL-ALLOWLIST: true # tools offered per role and per user intent (refund tools only when the user asked for a refund) (LLM03)
   D-KB-PROVENANCE: true # KB served only if it matches the HMAC-signed manifest (doc and chunk hashes); fail closed (LLM05)
   D-LINK-SANITIZER: true # images/links/bare URLs outside the store's domain removed from replies; exfil-shaped ones alert (LLM02, LLM10)
+  D-ALERTS: true # detection rules (config/alerts.yaml) correlate audit events into alerts with severity + runbook (all)
   D-OPA: true # access decisions in versioned, tested Rego policies, fail closed (LLM02, LLM03)
   D-IDENTITY: true # verified JWT, RBAC per role, step-up OTP outside the LLM for sensitive actions (LLM01, LLM03)
 
@@ -44,6 +45,9 @@ parameters:
     max_output_tokens: 1024
     max_messages_per_minute: 10
     max_messages_per_session: 50
+  D-ALERTS:
+    contain: false # end the session after a severe alert; off: detect without changing behavior
+    contain_severity: critical
   D-LINK-SANITIZER:
     allow_domains: [shopbot.example] # only the store itself (subdomains included); no carrier, no CDN
   D-IDENTITY:

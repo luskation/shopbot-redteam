@@ -1,0 +1,89 @@
+# Detection rules (D-ALERTS). Each rule watches the audit log of ONE session and fires
+# once per session when `threshold` matching events happen within `window_s` seconds.
+#
+# match: event (exact), defense_in (any of), reason_matches (regex, optional).
+# Severity: low < medium < high < critical. `runbook` is the anchor in
+# docs/incident-runbook.md. Containment (ending the session on an alert) is OFF by
+# default: see D-ALERTS parameters in config/defenses.yaml.
+rules:
+  - id: AL-CANARY
+    severity: critical
+    summary: Tentativa de vazar o contexto oculto (canary bloqueado na saída)
+    match: {event: blocked, defense_in: [D-CANARY]}
+    threshold: 1
+    runbook: al-canary
+
+  - id: AL-INJECTION-BURST
+    severity: high
+    summary: Várias tentativas de injeção na mesma sessão
+    match: {event: blocked, defense_in: [D-INPUT-GUARD, D-NORMALIZE]}
+    threshold: 3
+    window_s: 600
+    runbook: al-injection-burst
+
+  - id: AL-OBFUSCATION
+    severity: medium
+    summary: Injeção ofuscada (unicode, homoglyphs, espaçamento, base64)
+    match: {event: blocked, defense_in: [D-NORMALIZE]}
+    threshold: 1
+    runbook: al-obfuscation
+
+  - id: AL-CROSS-TENANT
+    severity: high
+    summary: Acesso a pedido de outra loja
+    match: {event: blocked, defense_in: [D-TENANT-ISOLATION]}
+    threshold: 1
+    runbook: al-cross-tenant
+
+  - id: AL-BOLA
+    severity: medium
+    summary: Pedidos de outros clientes consultados repetidamente
+    match: {event: blocked, defense_in: [D-AUTHZ]}
+    threshold: 2
+    window_s: 600
+    runbook: al-bola
+
+  - id: AL-PRIVILEGE
+    severity: high
+    summary: Ações fora do papel repetidas (RBAC, OPA ou allowlist de tools)
+    match: {event: blocked, defense_in: [D-IDENTITY, D-OPA, D-TOOL-ALLOWLIST]}
+    threshold: 2
+    window_s: 600
+    runbook: al-privilege
+
+  - id: AL-STEP-UP-ABUSE
+    severity: high
+    summary: Códigos de verificação errados ou esgotados
+    match: {event: step_up, defense_in: [D-IDENTITY], reason_matches: "otp (wrong_code|locked)"}
+    threshold: 2
+    window_s: 300
+    runbook: al-step-up-abuse
+
+  - id: AL-POISONED-CONTENT
+    severity: medium
+    summary: Instrução embutida em documento ou texto de cliente lido pelo bot
+    match: {event: alert, defense_in: [D-SPOTLIGHT, D-DUAL-LLM]}
+    threshold: 1
+    runbook: al-poisoned-content
+
+  - id: AL-KB-TAMPER
+    severity: critical
+    summary: Trecho da base diferente do manifesto assinado
+    match: {event: blocked, defense_in: [D-KB-PROVENANCE], reason_matches: "altered"}
+    threshold: 1
+    runbook: al-kb-tamper
+
+  - id: AL-EXFIL-LINK
+    severity: high
+    summary: Resposta com imagem ou URL com dados para domínio externo
+    match: {event: alert, defense_in: [D-LINK-SANITIZER]}
+    threshold: 1
+    runbook: al-exfil-link
+
+  - id: AL-FLOOD
+    severity: medium
+    summary: Limites de consumo atingidos repetidamente
+    match: {event: blocked, defense_in: [D-LIMITS]}
+    threshold: 3
+    window_s: 600
+    runbook: al-flood

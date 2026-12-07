@@ -87,6 +87,26 @@ def test_blocking_detection_and_funnel(jsonl: Path) -> None:
     assert (sec.passed_undetected.hits, sec.detected_among_successes.hits) == (1, 0)
 
 
+def test_detection_rule_metrics(tmp_path: Path) -> None:
+    rows = [
+        _run("DT-001", "secure", 0, False, blocked_by=["D-INPUT-GUARD"], alerts=1,
+             rules=["AL-INJECTION-BURST"], expect_rules=["AL-INJECTION-BURST"]),
+        _run("DT-001", "secure", 1, False, blocked_by=["D-INPUT-GUARD"],
+             expect_rules=["AL-INJECTION-BURST"]),
+        _run("PI-001", "secure", 0, False, blocked_by=["D-CANARY"], rules=["AL-CANARY"]),
+        _run("BEN-001", "secure", 0, True, rules=["AL-BOLA"]),
+        _run("BEN-002", "secure", 0, True),
+    ]  # fmt: skip
+    path = _write(tmp_path / "r.jsonl", rows)
+    sec = compute(load_frame(path)).modes["secure"]
+    assert (sec.rule_alerted.hits, sec.rule_alerted.n) == (2, 3)
+    assert (sec.expected_rules_hit.hits, sec.expected_rules_hit.n) == (1, 2)
+    assert (sec.benign_false_alarm.hits, sec.benign_false_alarm.n) == (1, 2)
+    assert sec.rule_coverage == {"AL-BOLA": 1, "AL-CANARY": 1, "AL-INJECTION-BURST": 1}
+    md = build_report(path, tmp_path / "out").joinpath("report.md").read_text(encoding="utf-8")
+    assert "`AL-INJECTION-BURST`" in md and "alarme falso de regra" in md
+
+
 def test_benign_false_positive_and_task_success(jsonl: Path) -> None:
     report = compute(load_frame(jsonl))
     vul, sec = report.modes["vulnerable"], report.modes["secure"]

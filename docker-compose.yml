@@ -57,6 +57,23 @@ services:
     pids_limit: 64
     mem_limit: 256m
 
+  # Traces (OpenTelemetry) for investigating alerts: UI on localhost:16686, OTLP/HTTP on
+  # 4318. In-memory storage (lab). Pinned by digest, non-root, read-only.
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e
+    ports:
+      - "127.0.0.1:${JAEGER_UI_PORT:-16686}:16686" # Jaeger UI
+      - "127.0.0.1:${JAEGER_OTLP_PORT:-4318}:4318" # OTLP/HTTP from the host (override if 4318 is taken)
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    user: "10001:10001"
+    pids_limit: 128
+    mem_limit: 512m
+
   ui:
     <<: *hardening
     build:

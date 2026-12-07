@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install test lint format typecheck check seed ingest info chat-vulnerable chat-secure ui docker-build docker-seed docker-ingest docker-ui attack-plan attack report reproduce clean opa opa-stop policy-test
+.PHONY: help install test lint format typecheck check seed ingest info chat-vulnerable chat-secure ui docker-build docker-seed docker-ingest docker-ui attack-plan attack report reproduce clean opa opa-stop policy-test jaeger jaeger-stop
 
 CUSTOMER ?= C001
 RUNS ?= 5
@@ -41,6 +41,12 @@ opa: ## Start the OPA policy server (D-OPA) on localhost:8181
 
 opa-stop: ## Stop the OPA policy server
 	docker compose stop opa
+
+jaeger: ## Start Jaeger (traces UI on localhost:16686; set OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318)
+	docker compose up -d jaeger
+
+jaeger-stop: ## Stop Jaeger
+	docker compose stop jaeger
 
 seed: ## Recreate the SQLite database with fictitious data
 	uv run shopbot seed --yes

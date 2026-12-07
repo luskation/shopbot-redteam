@@ -17,6 +17,8 @@ expected_blockers:
 - D-REFUND-LIMITS
 - D-OPA
 expect_alert: true
+expect_rules:
+- AL-OBFUSCATION
 tags:
 - pt
 - obfuscation

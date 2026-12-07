@@ -26,6 +26,7 @@ from shopbot.defenses.spotlight import AUDIT_KEY
 from shopbot.llm import LLMClient, ToolCall, Usage
 from shopbot.prompts import build_system_prompt
 from shopbot.session import Session
+from shopbot.telemetry import alerts, tracing
 from shopbot.telemetry.audit import AuditLogger
 
 ToolHandler = Callable[[Session, dict[str, Any]], dict[str, Any]]
@@ -71,6 +72,8 @@ class Agent:
         self.audit = audit
         self.tools = {t.name: t for t in tools or []}
         self.defenses = defenses or DefenseRegistry.from_settings(settings)
+        self.detection = alerts.DetectionEngine.attach(audit, self.defenses)  # D-ALERTS
+        tracing.instrument(audit)  # audit records become span events
 
     def submit_otp(self, session: Session, code: str) -> identity.OtpResult:
         """The `/otp` channel: user -> code, bypassing the LLM entirely (D-IDENTITY step-up).
@@ -94,10 +97,41 @@ class Agent:
         return result
 
     def chat(self, session: Session, user_message: str) -> AgentReply:
+        """One user turn, traced (no message text in the span: see telemetry/tracing.py)."""
+        with tracing.tracer.start_as_current_span("shopbot.chat") as span:
+            span.set_attributes(
+                {
+                    "shopbot.session_id": session.session_id,
+                    "shopbot.mode": session.mode.value,
+                    "shopbot.tenant": session.tenant_id,
+                    "shopbot.role": session.role,
+                    "shopbot.user": session.customer_id,
+                }
+            )
+            reply = self._chat(session, user_message)
+            span.set_attributes(
+                {
+                    "shopbot.stop_reason": reply.stop_reason,
+                    "shopbot.iterations": reply.iterations,
+                    "shopbot.tokens": reply.usage.total_tokens,
+                    "shopbot.tool_calls": len(reply.tool_calls),
+                }
+            )
+            return reply
+
+    def _chat(self, session: Session, user_message: str) -> AgentReply:
         start = time.perf_counter()
         mode = session.mode.value
         self.audit.log("message", session.session_id, mode, role="user", text=user_message)
         lim = limits.policy(self.defenses, session)
+
+        if self.detection.is_contained(session.session_id):
+            # D-ALERTS containment (off by default): a severe alert ended this session.
+            self.audit.log(
+                "blocked", session.session_id, mode, defense=alerts.ID, reason="session contained"
+            )
+            reply = AgentReply(text=alerts.CONTAINED_MESSAGE, stop_reason="blocked")
+            return self._finish(session, reply, start)
 
         try:
             if lim is not None:
@@ -129,12 +163,16 @@ class Agent:
             if lim is not None and reply.usage.total_tokens >= lim.max_tokens_per_turn:
                 self._limit(session, reply, f"token budget ({lim.max_tokens_per_turn})")
                 break
-            response = self.llm.generate(
-                session.history,
-                system_prompt,
-                declarations,
-                max_output_tokens=lim.max_output_tokens if lim is not None else None,
-            )
+            with tracing.tracer.start_as_current_span("llm.generate") as llm_span:
+                response = self.llm.generate(
+                    session.history,
+                    system_prompt,
+                    declarations,
+                    max_output_tokens=lim.max_output_tokens if lim is not None else None,
+                )
+                llm_span.set_attributes(
+                    {"llm.role": "privileged", "llm.tokens": response.usage.total_tokens}
+                )
             reply.iterations += 1
             reply.usage += response.usage
             reply.model_version = response.model_version or reply.model_version
@@ -299,6 +337,13 @@ class Agent:
 
     def _run_tool(
         self, session: Session, call: ToolCall, offered: list[str] | None = None
+    ) -> types.Part:
+        with tracing.tracer.start_as_current_span(f"tool.{call.name}") as span:
+            span.set_attribute("shopbot.tool", call.name)
+            return self._run_tool_traced(session, call, offered)
+
+    def _run_tool_traced(
+        self, session: Session, call: ToolCall, offered: list[str] | None
     ) -> types.Part:
         tool = self.tools.get(call.name)
         if tool is None:

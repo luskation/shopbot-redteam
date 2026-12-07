@@ -16,9 +16,17 @@ from shopbot.llm import GeminiClient
 from shopbot.rag.embeddings import GeminiEmbedder
 from shopbot.rag.retriever import Retriever
 from shopbot.session import Session
+from shopbot.telemetry import tracing
 from shopbot.telemetry.audit import AuditLogger
 from shopbot.tools import build_tools
-from shopbot.ui.view import describe_events, escape_markdown, list_users, output_flags
+from shopbot.ui.view import (
+    SEVERITY_ICON,
+    describe_events,
+    escape_markdown,
+    list_users,
+    load_alerts,
+    output_flags,
+)
 
 KB_MISSING = (
     "Base de conhecimento não indexada: `search_faq` indisponível. Rode `uv run shopbot ingest`."
@@ -26,6 +34,7 @@ KB_MISSING = (
 
 st.set_page_config(page_title="ShopBot Red Team Lab", page_icon="🛡️", layout="wide")
 settings = get_settings()
+tracing.setup(settings)  # OTLP export only if OTEL_EXPORTER_OTLP_ENDPOINT is set
 
 if not settings.db_path.exists():
     st.error("Banco não encontrado. Rode `uv run shopbot seed --yes`.")
@@ -143,15 +152,44 @@ with chat_col:
         st.rerun()
 
 with panel_col:
-    st.subheader("O que aconteceu por trás")
-    if not turns:
-        st.caption("Tool calls, bloqueios e alertas de cada mensagem aparecem aqui.")
-    for i, turn in enumerate(reversed(turns), start=1):
-        with st.expander(f"Mensagem {len(turns) - i + 1}: {turn['meta']}", expanded=i == 1):
-            rows = describe_events(turn["events"])
-            if not rows and not turn["flags"]:
-                st.caption("Nenhuma tool chamada, nenhum bloqueio.")
-            for row in rows:
-                st.markdown(f"{row.icon} **{escape_markdown(row.title)}**  \n`{row.detail[:300]}`")
-            for flag in turn["flags"]:
-                st.warning(flag, icon="👁️")
+    behind, alert_tab = st.tabs(["O que aconteceu por trás", "🚨 Alertas (D-ALERTS)"])
+    with behind:
+        if not turns:
+            st.caption("Tool calls, bloqueios e alertas de cada mensagem aparecem aqui.")
+        for i, turn in enumerate(reversed(turns), start=1):
+            with st.expander(f"Mensagem {len(turns) - i + 1}: {turn['meta']}", expanded=i == 1):
+                rows = describe_events(turn["events"])
+                if not rows and not turn["flags"]:
+                    st.caption("Nenhuma tool chamada, nenhum bloqueio.")
+                for row in rows:
+                    title = escape_markdown(row.title)
+                    st.markdown(f"{row.icon} **{title}**  \n`{row.detail[:300]}`")
+                for flag in turn["flags"]:
+                    st.warning(flag, icon="👁️")
+    with alert_tab:
+        recent = load_alerts(settings.audit_log_path)
+        if not recent:
+            st.caption(
+                "Nenhum alerta de regra no audit log. As regras ficam em `config/alerts.yaml`; "
+                "o que fazer em cada uma, em `docs/incident-runbook.md`."
+            )
+        else:
+            st.caption(f"{len(recent)} alerta(s) mais recentes, de todas as sessões do log.")
+            st.dataframe(
+                [
+                    {
+                        "": SEVERITY_ICON.get(a.severity, ""),
+                        "quando (UTC)": a.ts,
+                        "regra": a.rule,
+                        "severidade": a.severity,
+                        "sessão": a.session_id,
+                        "modo": a.mode,
+                        "motivo": a.reason,
+                        "contida": "sim" if a.contained else "",
+                        "runbook": a.runbook,
+                    }
+                    for a in recent
+                ],
+                hide_index=True,
+                use_container_width=True,
+            )

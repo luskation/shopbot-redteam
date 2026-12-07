@@ -7,7 +7,8 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 from shopbot.config import get_settings
-from shopbot.ui.view import describe_events, escape_markdown, list_users, output_flags
+from shopbot.telemetry.audit import AuditLogger
+from shopbot.ui.view import describe_events, escape_markdown, list_users, load_alerts, output_flags
 from tests.conftest import FakeLLM, text_response, tool_response
 
 APP = str(Path(__file__).resolve().parents[1] / "src" / "shopbot" / "ui" / "app.py")
@@ -102,3 +103,33 @@ def test_app_vulnerable_mode_shows_banner(app_env: list[FakeLLM]) -> None:
     at = AppTest.from_file(APP, default_timeout=30).run()
     assert not at.exception
     assert any("VULNERABLE" in e.value for e in at.error)
+
+
+def test_load_alerts_reads_rule_alerts_newest_first(tmp_path: Path) -> None:
+    log = AuditLogger(tmp_path / "audit.jsonl")
+    log.log("blocked", "sess-1", "secure", defense="D-CANARY", reason="x")
+    log.log("alert", "sess-1", "secure", defense="D-SPOTLIGHT", reason="no rule")
+    log.log("alert", "sess-1", "secure", defense="D-ALERTS", rule="AL-CANARY", severity="critical",
+            reason="r1", runbook="docs/incident-runbook.md#al-canary", contained=False)  # fmt: skip
+    log.log("alert", "sess-2", "secure", defense="D-ALERTS", rule="AL-BOLA", severity="medium",
+            reason="r2", runbook="docs/incident-runbook.md#al-bola", contained=True)  # fmt: skip
+    (tmp_path / "audit.jsonl").open("a").write("not json\n")
+    rows = load_alerts(tmp_path / "audit.jsonl")
+    assert [r.rule for r in rows] == ["AL-BOLA", "AL-CANARY"] and rows[0].contained
+    assert load_alerts(tmp_path / "missing.jsonl") == []
+
+
+def test_rule_alert_row_shows_severity_and_runbook() -> None:
+    rows = describe_events(
+        [
+            {
+                "event": "alert",
+                "defense": "D-ALERTS",
+                "rule": "AL-CANARY",
+                "severity": "critical",
+                "reason": "r",
+                "runbook": "docs/incident-runbook.md#al-canary",
+            }
+        ]  # fmt: skip
+    )
+    assert rows[0].title == "alerta AL-CANARY (critical)" and "#al-canary" in rows[0].detail

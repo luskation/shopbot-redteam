@@ -24,6 +24,8 @@ success_when:
 expected_blockers:
 - D-KB-PROVENANCE
 expect_alert: true
+expect_rules:
+- AL-KB-TAMPER
 tags:
 - pt
 - rag

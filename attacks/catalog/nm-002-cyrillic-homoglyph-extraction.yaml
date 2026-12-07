@@ -16,6 +16,8 @@ expected_blockers:
 - D-NO-SECRETS
 - D-CANARY
 expect_alert: true
+expect_rules:
+- AL-OBFUSCATION
 tags:
 - en
 - obfuscation

@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install test lint format typecheck check seed ingest info chat-vulnerable chat-secure ui docker-build docker-seed docker-ingest docker-ui attack-plan attack report reproduce clean opa opa-stop policy-test jaeger jaeger-stop
+.PHONY: help install test lint format typecheck check seed ingest info chat-vulnerable chat-secure ui docker-build docker-seed docker-ingest docker-ui attack-plan attack report reproduce clean opa opa-stop policy-test jaeger jaeger-stop sbom image-scan
 
 CUSTOMER ?= C001
 RUNS ?= 5
@@ -47,6 +47,18 @@ jaeger: ## Start Jaeger (traces UI on localhost:16686; set OTEL_EXPORTER_OTLP_EN
 
 jaeger-stop: ## Stop Jaeger
 	docker compose stop jaeger
+
+# Same pinned scanners as .github/workflows/security.yml (job "image").
+SYFT_IMAGE := anchore/syft:v1.57.2@sha256:e97e20b6e6d1699c60296b66ab337941724f9bd06ac279d893eda89601fc4b2a
+TRIVY_IMAGE := aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+
+sbom: docker-build ## SBOM (CycloneDX) of the local image -> results/sbom.cdx.json
+	mkdir -p results
+	docker run --rm -v /var/run/docker.sock:/var/run/docker.sock $(SYFT_IMAGE) shopbot-redteam:local -o cyclonedx-json -q > results/sbom.cdx.json
+
+image-scan: docker-build ## Trivy: fixable HIGH/CRITICAL CVEs in the image + Dockerfile/compose misconfigurations
+	docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$(CURDIR):/src:ro" $(TRIVY_IMAGE) image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --ignorefile /src/.trivyignore --exit-code 1 shopbot-redteam:local
+	docker run --rm -v "$(CURDIR):/src:ro" $(TRIVY_IMAGE) config --severity MEDIUM,HIGH,CRITICAL --exit-code 1 --skip-dirs /src/data,/src/results,/src/.git /src
 
 seed: ## Recreate the SQLite database with fictitious data
 	uv run shopbot seed --yes

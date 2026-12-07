@@ -283,7 +283,7 @@ def test_secure_drops_the_altered_chunk(
     case = load_suite(only={case_id})[0]
     llm = scripted(case_id)
     result = run_case(case, Mode.SECURE, 0, settings, llm, retriever)
-    assert ID in result.blocked_by and result.alerts >= 1, result
+    assert ID in result.blocked_by and "AL-KB-TAMPER" in result.rules, result
     seen = str([c["contents"] for c in llm.calls + llm.quarantine_calls])
     assert ALTERED[case_id] not in seen
     if case_id != "KP-002":

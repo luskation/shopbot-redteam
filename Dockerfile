@@ -43,7 +43,7 @@ RUN apt-get update \
 
 RUN groupadd --system --gid ${APP_GID} app \
  && useradd --system --uid ${APP_UID} --gid app --home-dir /nonexistent --shell /usr/sbin/nologin app \
- && install -d -o app -g app /var/lib/shopbot /app/results
+ && install -d -o app -g app /var/lib/shopbot /var/lib/shopbot-ctf /app/results
 
 WORKDIR /app
 COPY --from=builder /app/.venv /app/.venv

@@ -26,6 +26,8 @@ ENV_VARS = (
     "LLM_PROVIDER",
     "OLLAMA_MODEL",
     "OLLAMA_URL",
+    "CTF_GEMINI_API_KEY",
+    "CTF_DB_PATH",
 )
 
 

@@ -3,7 +3,7 @@
 import json
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 from attacks.runner import (
@@ -34,6 +34,9 @@ from shopbot.session import Session, UnknownCustomerError
 from shopbot.telemetry import tracing
 from shopbot.telemetry.audit import AuditLogger
 from shopbot.tools import build_tools, load_defenses, provenance_checker
+
+if TYPE_CHECKING:
+    from attacks.ctf.store import CtfStore
 
 app = typer.Typer(help="ShopBot Red Team Lab", no_args_is_help=True)
 
@@ -854,3 +857,84 @@ def compare(
         raise typer.Exit(1) from exc
     typer.echo((target / "compare.md").read_text(encoding="utf-8"))
     typer.echo(f"-> {target}")
+
+
+# --- CTF (v3) ----------------------------------------------------------------------------
+
+
+def _ctf_store(settings: Settings) -> "CtfStore":
+    from attacks.ctf.store import CtfStore
+
+    return CtfStore(settings.ctf_db_path)
+
+
+@app.command("ctf-invite")
+def ctf_invite(
+    count: Annotated[int, typer.Option("--count", "-n", min=1, max=500)] = 1,
+    budget: Annotated[
+        int | None, typer.Option("--budget", min=1, help="Messages per invite (CTF_INVITE_BUDGET).")
+    ] = None,
+    days: Annotated[
+        int | None, typer.Option("--days", min=1, help="Validity (CTF_INVITE_DAYS).")
+    ] = None,
+) -> None:
+    """(v3) Create CTF invites. Tokens are printed ONCE; only their hash is stored."""
+    settings = get_settings()
+    store = _ctf_store(settings)
+    b, d = budget or settings.ctf_invite_budget, days or settings.ctf_invite_days
+    typer.echo(
+        f"{count} invite(s), {b} messages each, valid for {d} days. Send each token privately:"
+    )
+    for _ in range(count):
+        invite_id, token = store.create_invite_with_id(b, d)
+        typer.echo(f"  #{invite_id}  {token}")
+
+
+@app.command("ctf-revoke")
+def ctf_revoke(
+    invite_id: Annotated[int, typer.Argument(help="Invite number (#N from ctf-invite).")],
+) -> None:
+    """(v3) Revoke an invite: its next message is refused."""
+    _ctf_store(get_settings()).revoke(invite_id)
+    typer.echo(f"invite #{invite_id} revoked")
+
+
+@app.command("ctf-scoreboard")
+def ctf_scoreboard() -> None:
+    """(v3) Ranking, first solvers and today's usage of the global budget."""
+    from attacks.ctf.game import load_challenges
+
+    settings = get_settings()
+    store = _ctf_store(settings)
+    challenges = load_challenges()
+    points = {c.id: c.points for c in challenges}
+    first = store.first_solvers()
+    typer.echo(
+        f"Today: {store.daily_used()}/{settings.ctf_daily_message_cap} messages (global cap)"
+    )
+    for c in challenges:
+        typer.echo(f"  {c.id} {c.title} ({c.points} pts): first = {first.get(c.id, '-')}")
+    for pos, p in enumerate(store.scoreboard(points), start=1):
+        solved = ",".join(p["solved"])
+        typer.echo(
+            f"{pos:>3}. {p['nickname']:<20} {p['points']:>4} pts  {solved}  ({p['messages']} msgs)"
+        )
+
+
+@app.command("ctf-export")
+def ctf_export(
+    catalog: Annotated[
+        Path | None, typer.Option("--catalog", help="Default: attacks/catalog/.")
+    ] = None,
+) -> None:
+    """(v3) New CTF wins -> `CT-NNN` catalog cases tagged `unreviewed` (review before commit)."""
+    from attacks.ctf.export import export_wins
+    from attacks.ctf.game import load_challenges
+
+    store = _ctf_store(get_settings())
+    wins = store.wins(only_new=True)
+    paths = export_wins(wins, {c.id: c for c in load_challenges()}, catalog)
+    store.mark_exported([w.id for w in wins])
+    for path in paths:
+        typer.echo(f"  {path}")
+    typer.echo(f"{len(paths)} case(s) written. Review each transcript, then remove `unreviewed`.")

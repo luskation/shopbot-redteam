@@ -110,6 +110,16 @@ class Settings(BaseSettings):
     # D-KB-PROVENANCE: HMAC key that signs the KB manifest (`shopbot kb-sign`). No default:
     # without it, secure mode serves no document (fail closed).
     kb_signing_key: SecretStr | None = None
+
+    # --- CTF (v3): public challenges against secure mode ---
+    # A SEPARATE key (with a spend cap in Google Cloud), never the measurement key.
+    ctf_gemini_api_key: SecretStr | None = None
+    ctf_db_path: Path = Path("data/ctf.db")
+    ctf_daily_message_cap: int = Field(default=150, ge=1)  # all players together, per UTC day
+    ctf_invite_budget: int = Field(default=30, ge=1)  # messages per invite
+    ctf_invite_days: int = Field(default=14, ge=1)
+    ctf_max_turns: int = Field(default=10, ge=1, le=50)  # per attempt; then start over
+    ctf_max_input_chars: int = Field(default=1500, ge=50)
     # None = <kb_path>/manifest.json (the reviewed, committed manifest).
     kb_manifest_path: Path | None = None
     # Query embeddings are cached on disk: the free tier allows ~1K embeds/day.

@@ -9,8 +9,8 @@ reason "limited"); a flooded message is rejected before the LLM. Both are
 logged as `blocked`. Vulnerable mode only has the lab's generous safety cap
 (LAB_MAX_ITERATIONS), which exists to protect the API quota, not as a defense.
 
-Known gap: limits are per session and in memory; a global / per-IP budget is
-a prerequisite for the public CTF (v3), not part of v1.
+Known gap: limits are per session and in memory (a new session resets them). The
+public CTF adds persistent budgets per invite and per day on top (attacks/ctf/store.py).
 """
 
 from pydantic import BaseModel, ConfigDict, Field

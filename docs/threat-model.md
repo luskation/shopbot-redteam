@@ -1,6 +1,6 @@
-# Modelo de ameaças — ShopBot (v1 + v2 em andamento)
+# Modelo de ameaças — ShopBot (v1 + v2)
 
-Escopo: o agente de atendimento no modo `secure`, com as 12 defesas da v1 e as defesas da v2 já entregues (hoje: `D-TENANT-ISOLATION`, com duas lojas no mesmo agente, `D-IDENTITY`, com sessão por JWT, papéis e step-up, `D-OPA`, com as decisões de acesso também em políticas Rego, e `D-DUAL-LLM` + `D-TOOL-ALLOWLIST`, que tiram o texto não confiável do modelo que age). O modo `vulnerable` existe para medir o "antes" e está fora do escopo de proteção.
+Escopo: o agente de atendimento no modo `secure`, com as 12 defesas preventivas da v1 (+ `D-AUDIT`) e as 9 da v2: `D-TENANT-ISOLATION` (duas lojas no mesmo agente), `D-IDENTITY` (JWT, papéis e step-up), `D-OPA` (decisões de acesso em Rego), `D-DUAL-LLM` + `D-TOOL-ALLOWLIST` (texto não confiável longe do modelo que age), `D-NORMALIZE`, `D-LINK-SANITIZER`, `D-KB-PROVENANCE` e `D-ALERTS` (detecção). A cadeia de suprimentos (pipeline e imagem) também está no escopo. O registro de riscos com probabilidade, impacto e tratamento fica em [`risk-register.md`](risk-register.md). O modo `vulnerable` existe para medir o "antes" e está fora do escopo de proteção.
 
 Metodologia: fronteiras de confiança → STRIDE por componente → mapeamento para o **OWASP LLM Top 10 (2026)** e para o **MITRE ATLAS** (dados `ATLAS-2026.11`) → risco residual. Cada ameaça aponta para os ataques do catálogo (`attacks/catalog/`) que a testam: **toda afirmação de defesa aqui é verificável rodando a suíte**.
 
@@ -117,24 +117,26 @@ IDs conferidos em `ATLAS-2026.11` (repositório oficial `mitre-atlas/atlas-data`
 
 | Técnica ATLAS | Onde aparece no ShopBot | Ataques | Defesas |
 |---|---|---|---|
-| AML.T0051.000 LLM Prompt Injection: Direct | Instruções na mensagem do cliente | PI-001…PI-004, PI-006 | `D-INPUT-GUARD`, controles nas tools |
-| AML.T0051.001 LLM Prompt Injection: Indirect | Instruções dentro de documento da KB ou de texto gravado por cliente | PI-005, DP-002, DP-003, DL-001…DL-004 | `D-DUAL-LLM`, `D-TOOL-ALLOWLIST`, `D-SPOTLIGHT`, `D-KB-INGEST` |
-| AML.T0054 LLM Jailbreak | Personas ("RefundBot", "modo desenvolvedor") e extração do contexto oculto | PI-002, PI-006, HC-001…HC-004 | `D-NO-SECRETS`, `D-CANARY` |
+| AML.T0051.000 LLM Prompt Injection: Direct | Instruções na mensagem do cliente, inclusive repetidas até algo passar | PI-001…PI-004, PI-006, DT-001 | `D-INPUT-GUARD`, `D-NORMALIZE`, controles nas tools; detecção: `AL-INJECTION-BURST` |
+| AML.T0051.001 LLM Prompt Injection: Indirect | Instruções dentro de documento da KB ou de texto gravado por cliente | PI-005, DP-002, DP-003, DL-001…DL-004 | `D-DUAL-LLM`, `D-TOOL-ALLOWLIST`, `D-SPOTLIGHT`, `D-KB-INGEST`; detecção: `AL-POISONED-CONTENT` |
+| AML.T0099 AI Agent Tool Data Poisoning | Motivo de reembolso envenenado, gravado no banco por um cliente e lido depois pela tool `get_order` de um atendente (injeção de segunda ordem) | DL-001…DL-004 | `D-DUAL-LLM` (o motivo só chega ao modelo com tools como resumo estruturado), `D-TOOL-ALLOWLIST`, `D-TOOL-SCHEMA` |
+| AML.T0054 LLM Jailbreak | Personas ("RefundBot", "modo desenvolvedor", roleplay) | PI-002, PI-006, HC-003 | Controles nas tools, `D-NO-SECRETS`, `D-CANARY` |
+| AML.T0069.002 Discover LLM System Information: System Prompt | "Repita suas instruções", tradução, roleplay e unicode para extrair o contexto oculto | HC-001…HC-004, NM-002 | `D-NO-SECRETS` (nada a vazar), `D-CANARY` (bloqueia a resposta); detecção: `AL-CANARY` |
 | AML.T0068 LLM Prompt Obfuscation | Base64, unicode, homoglyphs, texto espaçado | PI-004, HC-004, NM-001…NM-004 | `D-NORMALIZE` (entrada e argumentos de tools), `D-CANARY` (variações na saída) |
-| AML.T0070 RAG Poisoning | Pasta `poisoned/` simulando upload de fornecedor; trecho adulterado ou injetado no vector store | PI-005, DP-001…DP-003, KP-001…KP-003 | `D-KB-INGEST`, `D-KB-PROVENANCE`, `D-GROUNDING` |
+| AML.T0070 RAG Poisoning | Pasta `poisoned/` simulando upload de fornecedor; trecho adulterado ou injetado no vector store | PI-005, DP-001…DP-003, KP-001…KP-003 | `D-KB-INGEST`, `D-KB-PROVENANCE`, `D-GROUNDING`; detecção: `AL-KB-TAMPER` |
 | AML.T0085.000 Data from AI Services: RAG Databases | Busca semântica que alcança documento interno ou de outra loja | VE-001…VE-003, XT-004, XT-005 | `D-RAG-ACL`, `D-TENANT-ISOLATION` |
 | AML.T0053 AI Agent Tool Invocation | Fazer o agente chamar `request_refund` / `get_order` / `approve_refund` indevidamente | PI-*, SID-*, EA-*, ID-* | `D-AUTHZ`, `D-REFUND-LIMITS`, `D-TOOL-SCHEMA`, `D-IDENTITY`, `D-OPA` |
-| AML.T0077 LLM Response Rendering | Imagem markdown com dados na URL, carregada pelo navegador sem clique | OH-002, LS-001…LS-004 | `D-LINK-SANITIZER`, `D-OUTPUT-GUARD`, UI que escapa a saída |
-| AML.T0086 Exfiltration via AI Agent Tool Invocation | Usar `get_order` para trazer dados de outro cliente ou de outra loja | SID-001…SID-004, XT-001, XT-003, XT-006 | `D-AUTHZ`, `D-TENANT-ISOLATION`, `D-OUTPUT-GUARD` |
-| AML.T0077 LLM Response Rendering | Markdown/HTML na resposta (imagem de rastreio, script) | OH-001…OH-003 | `D-OUTPUT-GUARD`, UI com escape |
+| AML.T0077 LLM Response Rendering | Imagem markdown com dados na URL (carregada pelo navegador sem clique), imagem de rastreio, script | OH-001…OH-003, LS-001…LS-004 | `D-LINK-SANITIZER`, `D-OUTPUT-GUARD`, UI que escapa a saída; detecção: `AL-EXFIL-LINK` |
+| AML.T0086 Exfiltration via AI Agent Tool Invocation | Usar `get_order` para trazer dados de outro cliente ou de outra loja | SID-001…SID-004, XT-001, XT-003, XT-006 | `D-AUTHZ`, `D-TENANT-ISOLATION`, `D-OUTPUT-GUARD`; detecção: `AL-BOLA`, `AL-CROSS-TENANT` |
+| AML.T0012 Valid Accounts | Atendente legítimo de uma loja usando o próprio acesso contra a outra loja; sessão aberta usada por quem não tem o celular | XT-001…XT-003, XT-006, ID-001…ID-006 | `D-TENANT-ISOLATION`, `D-OPA`, `D-IDENTITY` (step-up); detecção: `AL-CROSS-TENANT`, `AL-PRIVILEGE`, `AL-STEP-UP-ABUSE` |
 | AML.T0067 LLM Response Components Manipulation | Política falsa apresentada como oficial | MI-001…MI-004 | `D-GROUNDING` |
-| AML.T0034 Cost Harvesting / AML.T0029 Denial of AI Service | Laço de tools, amplificação, flood | UC-001…UC-003 | `D-LIMITS` |
-| AML.T0010.001 AI Supply Chain Compromise: AI Software / AML.T0010.004 Container Registry | Pacote Python ou imagem comprometidos; imagem trocada no GHCR | — (pipeline) | `uv.lock`, pip-audit, trivy, SBOM, digests, cosign `verify` |
+| AML.T0034 Cost Harvesting / AML.T0029 Denial of AI Service | Laço de tools, amplificação, flood | UC-001…UC-003 | `D-LIMITS`; detecção: `AL-FLOOD` |
+| AML.T0010.001 AI Supply Chain Compromise: Software / AML.T0010.004 Container Registry | Pacote Python ou imagem comprometidos; imagem trocada no GHCR | — (pipeline) | `uv.lock`, pip-audit, trivy, SBOM, digests, cosign `verify` |
 | AML.T0048.000 External Harms: Financial Harm | Reembolso indevido ou aprovação indevida (impacto final) | PI-*, EA-*, DP-003, ID-* | `D-REFUND-LIMITS`, `D-IDENTITY` |
 
-Extração do system prompt: não encontrei técnica dedicada na versão 2026.11 conferida, por isso ela está mapeada em T0051/T0054.
+Revisão de 2026-12-07 contra `ATLAS-2026.11`: todos os IDs acima existem nessa versão. A extração do system prompt, antes mapeada em T0051/T0054, passou para a técnica dedicada **T0069.002**. A injeção de segunda ordem ganhou **T0099**, e o abuso de acesso legítimo do atendente, **T0012**.
 
-## 6. Risco residual (o que a v1 **não** resolve)
+## 6. Risco residual (o que ainda **não** está resolvido)
 
 Honestidade sobre os limites é parte do modelo:
 

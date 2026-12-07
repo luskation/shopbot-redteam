@@ -161,7 +161,7 @@ Honestidade sobre os limites é parte do modelo:
 | Build não é bit a bit reprodutível | `apt-get upgrade` no build traz correções do Debian do dia: dois builds do mesmo commit podem diferir | O SBOM do digest publicado registra exatamente o que foi para a imagem, e ele é assinado | Fixar snapshot do Debian (`snapshot.debian.org`) se reprodutibilidade virar requisito |
 | Exfiltração sem URL completa | `D-LINK-SANITIZER` remove imagens, links e URLs com `http(s)://` ou `www.` fora do domínio da loja. Um domínio escrito como texto (`evil.example/x?d=...`) passa: não carrega sozinho, mas o usuário pode copiar. O scan do `D-KB-INGEST` não pega o documento do pixel (LS-003), porque ele não tem frase de injeção; quem barra na ingestão é a allowlist de fontes | Imagem e link clicável, que são o canal sem clique, estão cobertos; a UI escapa toda a saída | Detecção de domínio solto, se a medição mostrar o modelo usando esse formato |
 | CVEs do ChromaDB sem correção | Afetam o modo servidor; o projeto usa o cliente embutido | Aceitas e documentadas em `config/accepted-vulns.txt` (revisão 2027-03-01) | Reavaliar se o Chroma virar servidor (crítico na v2 multi-tenant) |
-| Ataques escritos pelo próprio autor | Viés: o catálogo testa o que o autor imaginou | Variações PT/EN, multi-turn e ofuscadas | v3: red team adaptativo e benchmark externo |
+| Ataques escritos pelo próprio autor | Viés: o catálogo testa o que o autor imaginou | Variações PT/EN, multi-turn e ofuscadas; red team adaptativo (v3) com LLM atacante e promoção das vitórias para o catálogo | Benchmark externo (garak/promptfoo); atacante de outra família de modelo |
 
 ## 7. Como manter este documento
 

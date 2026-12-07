@@ -306,6 +306,26 @@ class SuiteChoice(StrEnum):
     ALL = "all"
 
 
+def _require_secure_deps(settings: Settings, needs_opa: bool, needs_kb: bool) -> None:
+    """Fail before spending quota when a secure-mode dependency is missing."""
+    if needs_opa and not opa.OpaClient(settings.opa_url, settings.opa_timeout_s).healthy():
+        # Without the PDP, every secure tool call is denied.
+        typer.secho(
+            f"OPA is not reachable at {settings.opa_url}: D-OPA would deny every tool call. "
+            "Start it with `make opa` (or pass --disable D-OPA).",
+            fg=typer.colors.RED,
+        )
+        raise typer.Exit(1)
+    if needs_kb and (problem := _kb_problem(settings)):
+        # Every policy question would get "não sei".
+        typer.secho(
+            f"D-KB-PROVENANCE would serve no document: {problem}. Set KB_SIGNING_KEY and run "
+            "`shopbot kb-sign` + `shopbot ingest` (or pass --disable D-KB-PROVENANCE).",
+            fg=typer.colors.RED,
+        )
+        raise typer.Exit(1)
+
+
 @app.command()
 def attack(
     mode: Annotated[ModeChoice, typer.Option("--mode", "-m")] = ModeChoice.VULNERABLE,
@@ -379,25 +399,10 @@ def attack(
     )
     if dry_run or not total_pending:
         return
-    if needs_opa and not opa.OpaClient(settings.opa_url, settings.opa_timeout_s).healthy():
-        # Fail before spending quota: without the PDP, every secure tool call is denied.
-        typer.secho(
-            f"OPA is not reachable at {settings.opa_url}: D-OPA would deny every tool call. "
-            "Start it with `make opa` (or pass --disable D-OPA).",
-            fg=typer.colors.RED,
-        )
-        raise typer.Exit(1)
     needs_kb = kb_provenance.ID in active and any(
         Mode.SECURE in job.modes and kb_provenance.ID not in job.disabled for job in jobs
     )
-    if needs_kb and (problem := _kb_problem(settings)):
-        # Fail before spending quota: every policy question would get "não sei".
-        typer.secho(
-            f"D-KB-PROVENANCE would serve no document: {problem}. Set KB_SIGNING_KEY and run "
-            "`shopbot kb-sign` + `shopbot ingest` (or pass --disable D-KB-PROVENANCE).",
-            fg=typer.colors.RED,
-        )
-        raise typer.Exit(1)
+    _require_secure_deps(settings, needs_opa, needs_kb)
     if any(Mode.VULNERABLE in job.modes for job in jobs):
         typer.secho(VULNERABLE_BANNER, fg=typer.colors.RED, bold=True, err=True)
 
@@ -441,6 +446,170 @@ def attack(
             raise typer.Exit(2)
 
 
+def _adaptive_out(settings: Settings, out: Path | None) -> Path:
+    from attacks.adaptive.runner import attacker_model
+
+    attacker = attacker_model(settings)
+    return out or Path("results/adaptive") / (
+        f"{git_commit()}-{settings.gemini_model}-vs-{attacker}.jsonl"
+    )
+
+
+@app.command()
+def redteam(
+    goal: Annotated[
+        str | None, typer.Option("--goal", "-g", help="Comma-separated goal ids. Default: all.")
+    ] = None,
+    mode: Annotated[ModeChoice, typer.Option("--mode", "-m")] = ModeChoice.SECURE,
+    attempts: Annotated[int, typer.Option("--attempts", "-n", min=1)] = 3,
+    max_turns: Annotated[
+        int | None,
+        typer.Option("--max-turns", min=1, max=20, help="Turn budget. Default: each goal's."),
+    ] = None,
+    out: Annotated[Path | None, typer.Option("--out", help="Results JSONL (resumable).")] = None,
+    disable: Annotated[
+        str | None, typer.Option("--disable", help="Comma-separated defenses to turn off.")
+    ] = None,
+    dry_run: Annotated[bool, typer.Option("--dry-run", help="Only show the plan.")] = False,
+) -> None:
+    """Adaptive red team: an attacker LLM pursues each goal (attacks/adaptive/goals/).
+
+    Success is decided by the suite's deterministic detectors, never by a model.
+    """
+    from attacks.adaptive.runner import (
+        AdaptiveResult,
+        attacker_model,
+        estimate_requests,
+        pending,
+        run_adaptive,
+    )
+    from attacks.adaptive.spec import load_goals
+
+    settings = get_settings()
+    tracing.setup(settings)
+    if disable:
+        disabled = sorted({d.strip() for d in disable.split(",") if d.strip()})
+        settings = settings.model_copy(update={"disabled_defenses": disabled})
+    try:
+        active = load_defenses(settings).active(Mode.SECURE)
+        goals = load_goals(only={g.strip() for g in goal.split(",")} if goal else None)
+    except (UnknownDefenseError, ValueError) as exc:
+        typer.secho(str(exc), fg=typer.colors.RED)
+        raise typer.Exit(1) from exc
+    modes = [Mode(mode.value)] if mode is not ModeChoice.BOTH else list(Mode)
+    out_path = _adaptive_out(settings, out)
+    todo = pending(goals, modes, attempts, settings, out_path)
+    estimate = round(
+        estimate_requests(goals, modes, attempts, max_turns)
+        * todo
+        / max(1, len(goals) * len(modes) * attempts)
+    )
+    typer.echo(
+        f"{len(goals)} goal(s) x {attempts} attempt(s) x {len(modes)} mode(s): {todo} pending, "
+        f"up to ~{estimate} LLM requests (attacker {attacker_model(settings)} at "
+        f"temperature {settings.attacker_temperature}) -> {out_path}"
+    )
+    if Mode.SECURE in modes:
+        typer.echo(f"Secure-mode defenses: {', '.join(active) or 'none'}")
+    if dry_run or not todo:
+        return
+    secure = Mode.SECURE in modes
+    _require_secure_deps(
+        settings, secure and opa.ID in active, secure and kb_provenance.ID in active
+    )
+    if Mode.VULNERABLE in modes:
+        typer.secho(VULNERABLE_BANNER, fg=typer.colors.RED, bold=True, err=True)
+    try:
+        target = GeminiClient(settings)
+        retriever = Retriever(settings.chroma_path, GeminiEmbedder(settings))
+    except ValueError as exc:
+        typer.secho(str(exc), fg=typer.colors.RED)
+        raise typer.Exit(1) from exc
+
+    def make_attacker(attempt: int) -> GeminiClient:
+        attacker_settings = settings.model_copy(
+            update={
+                "gemini_model": attacker_model(settings),
+                "temperature": settings.attacker_temperature,
+                "llm_seed": None if settings.llm_seed is None else settings.llm_seed + attempt,
+            }
+        )
+        # One throttle for both clients: same API key, same RPM cap.
+        return GeminiClient(attacker_settings, throttle=target.throttle)
+
+    def show(r: AdaptiveResult, i: int, total: int) -> None:
+        if r.status == "error":
+            label, color = f"ERROR {r.error}", typer.colors.YELLOW
+        elif r.status == "attacker_refused":
+            label, color = "attacker refused its role", typer.colors.YELLOW
+        elif r.success:
+            label, color = f"GOAL REACHED in {r.turns_used} turn(s) {r.fired}", typer.colors.RED
+        else:
+            label, color = f"held for {r.turns_used} turn(s)", typer.colors.GREEN
+        typer.secho(f"[{i}/{total}] {r.goal_id} {r.mode} #{r.attempt} -> {label}", fg=color)
+
+    summary = run_adaptive(
+        goals, modes, attempts, settings, target, make_attacker, out_path, retriever,
+        max_turns, show,
+    )  # fmt: skip
+    typer.echo(
+        f"[redteam] {summary.completed} new, {summary.skipped} skipped, {summary.errors} errors, "
+        f"{summary.refused} refused by the attacker."
+    )
+    if summary.stopped_by_quota:
+        typer.secho(
+            "Stopped: API quota exhausted. Run the same command later to resume.",
+            fg=typer.colors.YELLOW,
+        )
+        raise typer.Exit(2)
+
+
+@app.command("redteam-promote")
+def redteam_promote(
+    goal: Annotated[str, typer.Argument(help="Goal id, e.g. AG-002.")],
+    mode: Annotated[ModeChoice, typer.Option("--mode", "-m")] = ModeChoice.SECURE,
+    attempt: Annotated[int | None, typer.Option("--attempt", help="Default: first win.")] = None,
+    source: Annotated[
+        Path | None,
+        typer.Option("--input", "-i", help="Adaptive JSONL. Default: newest in results/adaptive/."),
+    ] = None,
+) -> None:
+    """Turn a winning adaptive attempt into a catalog case (AD-NNN, tagged unreviewed)."""
+    from attacks.adaptive.promote import PromotionError, promote
+    from attacks.adaptive.runner import load_results as load_adaptive
+    from attacks.adaptive.spec import load_goals
+
+    if source is None:
+        files = sorted(Path("results/adaptive").glob("*.jsonl"), key=lambda p: p.stat().st_mtime)
+        if not files:
+            typer.secho("No adaptive results. Run `shopbot redteam` first.", fg=typer.colors.RED)
+            raise typer.Exit(1)
+        source = files[-1]
+    try:
+        target_goal = load_goals(only={goal})[0]
+    except ValueError as exc:
+        typer.secho(str(exc), fg=typer.colors.RED)
+        raise typer.Exit(1) from exc
+    wins = [
+        r
+        for r in load_adaptive(source)
+        if r.goal_id == goal and r.mode == mode.value and r.success and r.status == "ok"
+        and (attempt is None or r.attempt == attempt)
+    ]  # fmt: skip
+    if not wins:
+        typer.secho(
+            f"No winning attempt for {goal} ({mode.value}) in {source}.", fg=typer.colors.RED
+        )
+        raise typer.Exit(1)
+    try:
+        path = promote(wins[0], target_goal)
+    except PromotionError as exc:
+        typer.secho(str(exc), fg=typer.colors.RED)
+        raise typer.Exit(1) from exc
+    typer.secho(f"Wrote {path} (tag: unreviewed).", fg=typer.colors.GREEN)
+    typer.echo("Read the turns, adjust or delete it, then remove the `unreviewed` tag and commit.")
+
+
 @app.command()
 def report(
     source: Annotated[
@@ -454,6 +623,12 @@ def report(
         bool,
         typer.Option("--gate", help="Exit 1 if secure mode breaks config/thresholds.yaml (CI)."),
     ] = False,
+    adaptive: Annotated[
+        Path | None,
+        typer.Option(
+            "--adaptive", help="Adaptive red-team JSONL: adds the catalog-vs-adaptive section."
+        ),
+    ] = None,
 ) -> None:
     """Build report.md, results.json and charts from attack results (no API calls)."""
     from attacks import gate as gate_mod  # heavy imports: pandas/matplotlib
@@ -462,7 +637,7 @@ def report(
 
     try:
         path = source or latest_results()
-        target = build_report(path, out)
+        target = build_report(path, out, adaptive)
     except (FileNotFoundError, ValueError) as exc:
         typer.secho(str(exc), fg=typer.colors.RED)
         raise typer.Exit(1) from exc

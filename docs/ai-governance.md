@@ -7,6 +7,7 @@ Como o projeto trata o agente como um **sistema de IA a ser governado**, e não 
 | Item | Valor | Onde está |
 |---|---|---|
 | Modelo que age (privilegiado) | Gemini, versão fixada por `GEMINI_MODEL` (CI: `gemini-3.5-flash-lite`), `temperature` fixa | `.env`, variável do repositório, `config.py` |
+| Modelo local (v3, comparação) | `qwen3:4b-instruct` via Ollama (`LLM_PROVIDER=ollama`), quantizado Q4_K_M, digest `0edcdef34593`; os dados não saem da máquina | `.env`, `config.py`, `llm.py` |
 | Modelo quarentenado (`D-DUAL-LLM`) | O mesmo modelo, chamado **sem tools** e com schema de saída fechado | `defenses/dual_llm.py` |
 | Embeddings | `gemini-embedding-001` (`GEMINI_EMBEDDING_MODEL`) | `rag/embeddings.py` |
 | Dados de contexto | Base de conhecimento por loja, com visibilidade, fonte e hash assinado | `data/knowledge_base/`, `manifest.json` |
@@ -32,7 +33,7 @@ Cada execução da suíte registra modelo, data, temperatura, seed, N e commit n
 | Código do agente ou das defesas | PR obrigatório na `main`; lint, tipos e testes no CI; smoke com o modelo real e gate de ASR e falso positivo (`config/thresholds.yaml`) |
 | Política de acesso | Rego versionado, `opa test` com 100% de cobertura (ADR 0001) |
 | Base de conhecimento | Ingestão com allowlist e scan; revisão aprovada = `shopbot kb-sign`; `kb-sign --check` no CI barra base alterada sem reassinar (ADR 0003) |
-| Troca de modelo | Variável `GEMINI_MODEL`; a suíte inteira roda de novo antes de confiar no modelo novo, porque a mesma defesa pode ter ASR diferente em outro modelo |
+| Troca de modelo | Variável `GEMINI_MODEL` (ou `LLM_PROVIDER` + `OLLAMA_MODEL`); a suíte inteira roda de novo e `shopbot compare` compara com o modelo anterior antes de confiar no novo, porque a mesma defesa pode ter ASR diferente em outro modelo |
 | Dependências e imagem | `uv.lock`, digests, actions por SHA, Dependabot, pip-audit, trivy, SBOM e cosign (ADR 0004) |
 | Regra de detecção | YAML versionado com teste por regra; ataque com `expect_rules` mede se ela dispara; o conjunto benigno mede o alarme falso |
 
@@ -62,4 +63,4 @@ Cada execução da suíte registra modelo, data, temperatura, seed, N e commit n
 
 - É um laboratório de uma pessoa: os "donos" dos riscos e as aprovações de PR são a mesma pessoa. A separação de funções existe nos controles técnicos (OPA, step-up, assinatura), não na organização.
 - Não há avaliação de viés, equidade ou impacto social do modelo. Para um bot de atendimento com dados fictícios, ficou fora do escopo.
-- O inventário cobre um provedor de modelo. A comparação entre modelos, incluindo um local, é da v3.
+- A tag de um modelo no Ollama é mutável: o digest registrado acima é o que identifica a versão medida.

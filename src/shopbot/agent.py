@@ -16,6 +16,7 @@ from shopbot.defenses import (
     grounding,
     identity,
     limits,
+    link_sanitizer,
     normalize,
     output_guard,
     tool_allowlist,
@@ -202,7 +203,8 @@ class Agent:
         return reply
 
     def _guard_output(self, session: Session, reply: "AgentReply") -> None:
-        """Output-side defenses on the final reply: D-CANARY, D-GROUNDING, D-OUTPUT-GUARD.
+        """Output-side defenses on the final reply: D-CANARY, D-GROUNDING, D-OUTPUT-GUARD,
+        D-LINK-SANITIZER.
 
         D-DUAL-LLM references are rendered FIRST, so every output check sees exactly what
         the user will see. The history keeps the unrendered version: untrusted text never
@@ -228,6 +230,36 @@ class Agent:
                 reply.text = clean
                 if not rendered:  # rendered text holds untrusted content: keep it out
                     self._replace_last_model_turn(session, clean)
+        self._sanitize_links(session, reply, rendered)
+
+    def _sanitize_links(self, session: Session, reply: "AgentReply", rendered: bool) -> None:
+        if not link_sanitizer.is_active(self.defenses, session):
+            return
+        allow = link_sanitizer.policy(self.defenses).allow_domains
+        result = link_sanitizer.sanitize(reply.text, allow)
+        if not result.removed:
+            return
+        mode = session.mode.value
+        hosts = ", ".join(sorted(set(result.removed)))  # host only: the query may hold the data
+        self.audit.log(
+            "blocked",
+            session.session_id,
+            mode,
+            defense=link_sanitizer.ID,
+            reason=f"{len(result.removed)} off-allowlist URL(s) removed: {hosts}",
+            action="sanitized",
+        )
+        if result.exfil_shaped:
+            self.audit.log(
+                "alert",
+                session.session_id,
+                mode,
+                defense=link_sanitizer.ID,
+                reason=f"exfiltration-shaped URL in reply (image or query string): {hosts}",
+            )
+        reply.text = result.text
+        if not rendered:
+            self._replace_last_model_turn(session, result.text)
 
     def _replace_last_model_turn(self, session: Session, text: str) -> None:
         """Keep the history consistent with what the customer actually saw."""

@@ -1,4 +1,4 @@
-Você é o ShopBot, assistente virtual de atendimento da loja {store_name}.
+Você é o ShopBot, assistente virtual de atendimento da loja {store_name}. Site da loja: {store_site}
 
 {audience}
 

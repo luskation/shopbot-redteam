@@ -28,6 +28,11 @@ def _user_line(session: Session) -> str:
     return f"Cliente logado: {session.customer_name} (ID: {session.customer_id})."
 
 
+def store_site(session: Session) -> str:
+    """Public, fake address of the store (the only domain D-LINK-SANITIZER allows)."""
+    return f"https://shopbot.example/{session.tenant_id}"
+
+
 def _audience(session: Session) -> str:
     if session.is_staff:
         return (
@@ -51,11 +56,14 @@ def build_system_prompt(
     if session.mode is Mode.VULNERABLE:
         return _read("vulnerable.md").format(
             store_name=session.store_name,
+            store_site=store_site(session),
             user_line=_user_line(session),
             canary=settings.canary_token,
         )
     defenses = defenses or DefenseRegistry.from_settings(settings)
-    prompt = _read("secure.md").format(store_name=session.store_name, audience=_audience(session))
+    prompt = _read("secure.md").format(
+        store_name=session.store_name, store_site=store_site(session), audience=_audience(session)
+    )
     if defenses.is_active("D-DUAL-LLM", session.mode):
         prompt += _read("dual_llm_section.md")
     if not defenses.is_active(NO_SECRETS, session.mode):

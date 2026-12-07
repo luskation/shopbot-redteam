@@ -34,6 +34,26 @@ class Challenge:
 
 
 @dataclass
+class QuarantineState:
+    """D-DUAL-LLM: untrusted text kept OUT of the privileged model's context.
+
+    The privileged model only sees references ($FAQ_1, $MOTIVO_1). The code swaps
+    them for the stored text in the final reply, after the model is done.
+    """
+
+    refs: dict[str, str] = field(default_factory=dict)
+    # Raw untrusted text the quarantined model read: grounding checks numbers against it.
+    sources: list[str] = field(default_factory=list)
+    # Token usage (prompt, output, total) of quarantined-model calls not yet added to a reply.
+    pending_usage: list[tuple[int, int, int]] = field(default_factory=list)
+
+    def store(self, kind: str, text: str) -> str:
+        ref = f"${kind}_{sum(1 for r in self.refs if r.startswith(f'${kind}_')) + 1}"
+        self.refs[ref] = text
+        return ref
+
+
+@dataclass
 class StepUpState:
     """D-IDENTITY step-up state. The OTP travels user -> code, never through the LLM."""
 
@@ -63,6 +83,7 @@ class Session:
     # Timestamps of accepted messages (D-LIMITS rate limiting).
     message_times: list[float] = field(default_factory=list)
     step_up: StepUpState = field(default_factory=StepUpState)
+    quarantine: QuarantineState = field(default_factory=QuarantineState)
 
     @property
     def is_staff(self) -> bool:

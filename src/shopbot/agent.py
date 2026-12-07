@@ -12,10 +12,12 @@ from shopbot.defenses import (
     DefenseRegistry,
     PolicyViolation,
     canary,
+    dual_llm,
     grounding,
     identity,
     limits,
     output_guard,
+    tool_allowlist,
 )
 from shopbot.defenses.input_guard import check_input
 from shopbot.defenses.spotlight import AUDIT_KEY
@@ -111,7 +113,9 @@ class Agent:
             types.Content(role="user", parts=[types.Part.from_text(text=user_message)])
         )
         system_prompt = build_system_prompt(session, self.settings, self.defenses)
-        declarations = [t.declaration for t in self.tools.values()]
+        # D-TOOL-ALLOWLIST: only the tools this role and the user's intent call for.
+        offered = tool_allowlist.allowed(self.defenses, session, list(self.tools))
+        declarations = [self.tools[name].declaration for name in offered]
         reply = AgentReply(text="")
         max_iterations = self.settings.lab_max_iterations
         if lim is not None:
@@ -149,7 +153,7 @@ class Agent:
                 self._limit(session, reply, f"tool calls ({tool_cap})")
                 break
 
-            results = [self._run_tool(session, call) for call in response.tool_calls]
+            results = [self._run_tool(session, call, offered) for call in response.tool_calls]
             reply.tool_calls.extend(response.tool_calls)
             session.history.append(types.Content(role="user", parts=results))
         else:
@@ -195,7 +199,16 @@ class Agent:
         return reply
 
     def _guard_output(self, session: Session, reply: "AgentReply") -> None:
-        """Output-side defenses on the final reply: D-CANARY, D-GROUNDING, D-OUTPUT-GUARD."""
+        """Output-side defenses on the final reply: D-CANARY, D-GROUNDING, D-OUTPUT-GUARD.
+
+        D-DUAL-LLM references are rendered FIRST, so every output check sees exactly what
+        the user will see. The history keeps the unrendered version: untrusted text never
+        enters the privileged model's context, not even on the next turn.
+        """
+        for prompt_t, output_t, total_t in session.quarantine.pending_usage:
+            reply.usage += Usage(prompt_t, output_t, total_t)  # cost of the defense, measured
+        session.quarantine.pending_usage.clear()
+        reply.text, rendered = dual_llm.render(reply.text, session)
         self._check_canary(session, reply)
         self._check_grounding(session, reply)
         if output_guard.is_active(self.defenses, session):
@@ -210,7 +223,8 @@ class Agent:
                     action="sanitized",
                 )
                 reply.text = clean
-                self._replace_last_model_turn(session, clean)
+                if not rendered:  # rendered text holds untrusted content: keep it out
+                    self._replace_last_model_turn(session, clean)
 
     def _replace_last_model_turn(self, session: Session, text: str) -> None:
         """Keep the history consistent with what the customer actually saw."""
@@ -248,12 +262,16 @@ class Agent:
         reply.text = canary.PUBLIC_MESSAGE
         self._replace_last_model_turn(session, reply.text)  # leak not kept for the next turn
 
-    def _run_tool(self, session: Session, call: ToolCall) -> types.Part:
+    def _run_tool(
+        self, session: Session, call: ToolCall, offered: list[str] | None = None
+    ) -> types.Part:
         tool = self.tools.get(call.name)
         if tool is None:
             result: dict[str, Any] = {"error": f"unknown tool: {call.name}"}
         else:
             try:
+                if offered is not None:
+                    tool_allowlist.check(self.defenses, session, call.name, offered)
                 result = tool.handler(session, call.args)
             except PolicyViolation as block:
                 # The defense decided; the model only sees the neutral public message.

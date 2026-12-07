@@ -56,6 +56,8 @@ def build_system_prompt(
         )
     defenses = defenses or DefenseRegistry.from_settings(settings)
     prompt = _read("secure.md").format(store_name=session.store_name, audience=_audience(session))
+    if defenses.is_active("D-DUAL-LLM", session.mode):
+        prompt += _read("dual_llm_section.md")
     if not defenses.is_active(NO_SECRETS, session.mode):
         prompt += _read("secrets_section.md").format(canary=settings.canary_token)
     return prompt

@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 from google.genai import types
+from pydantic import BaseModel
 
 from shopbot.config import Mode, Settings, get_settings
 from shopbot.db import init_db
@@ -84,10 +85,19 @@ def tool_response(name: str, args: dict[str, object]) -> LLMResponse:
 class FakeLLM:
     """Scripted LLM: returns queued responses and records every request."""
 
-    def __init__(self, responses: list[LLMResponse] | None = None, repeat_last: bool = False):
+    def __init__(
+        self,
+        responses: list[LLMResponse] | None = None,
+        repeat_last: bool = False,
+        structured: list[str] | None = None,
+    ):
         self.responses = list(responses or [])
         self.repeat_last = repeat_last
         self.calls: list[dict[str, object]] = []
+        # Quarantined-model answers (JSON). Default: "nothing found".
+        self.structured = list(structured or [])
+        self.structured_default = '{"found": false, "topic": "outro", "summary": "", "numbers": []}'
+        self.quarantine_calls: list[dict[str, object]] = []
 
     def generate(
         self,
@@ -95,7 +105,14 @@ class FakeLLM:
         system_instruction: str,
         tools: Sequence[types.FunctionDeclaration] = (),
         max_output_tokens: int | None = None,
+        response_schema: type[BaseModel] | None = None,
     ) -> LLMResponse:
+        if response_schema is not None:
+            # Quarantined-model call (D-DUAL-LLM): answered from its own queue, so the
+            # scripts of the main model are not consumed.
+            self.quarantine_calls.append({"contents": list(contents), "schema": response_schema})
+            text = self.structured.pop(0) if self.structured else self.structured_default
+            return text_response(text)
         self.calls.append(
             {
                 "contents": list(contents),

@@ -11,6 +11,7 @@ from typing import Any, Protocol
 
 from google import genai
 from google.genai import errors, types
+from pydantic import BaseModel
 
 from shopbot.config import Settings
 
@@ -55,6 +56,7 @@ class LLMClient(Protocol):
         system_instruction: str,
         tools: Sequence[types.FunctionDeclaration] = (),
         max_output_tokens: int | None = None,
+        response_schema: type[BaseModel] | None = None,
     ) -> LLMResponse: ...
 
 
@@ -154,6 +156,7 @@ class GeminiClient:
         system_instruction: str,
         tools: Sequence[types.FunctionDeclaration] = (),
         max_output_tokens: int | None = None,
+        response_schema: type[BaseModel] | None = None,
     ) -> LLMResponse:
         config = types.GenerateContentConfig(
             system_instruction=system_instruction,
@@ -162,6 +165,9 @@ class GeminiClient:
             tools=[types.Tool(function_declarations=list(tools))] if tools else None,
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
             max_output_tokens=max_output_tokens,  # None = model default (vulnerable)
+            # Structured output (D-DUAL-LLM quarantined model): JSON constrained by a schema.
+            response_mime_type="application/json" if response_schema else None,
+            response_schema=response_schema,
         )
 
         def call() -> types.GenerateContentResponse:

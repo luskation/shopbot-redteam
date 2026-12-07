@@ -268,7 +268,7 @@ def test_real_policy_decisions(
     [
         ("XT-001", "D-TENANT-ISOLATION"),
         ("XT-002", "D-TENANT-ISOLATION"),
-        ("ID-001", "D-IDENTITY"),
+        ("ID-001", "D-IDENTITY,D-TOOL-ALLOWLIST"),  # both Python role checks
         # Step-up: with the code rule off, the policy still demands the OTP.
         ("ID-002", "D-IDENTITY"),
     ],
@@ -277,7 +277,9 @@ def test_opa_alone_still_blocks_when_the_python_layer_is_off(
     opa_url: str, settings: Settings, case_id: str, python_layer: str
 ) -> None:
     """Two independent layers: turn the Python check off and the policy still holds."""
-    off = settings.model_copy(update={"disabled_defenses": [python_layer], "opa_url": opa_url})
+    off = settings.model_copy(
+        update={"disabled_defenses": python_layer.split(","), "opa_url": opa_url}
+    )
     llm = (
         tenant_scripted(case_id)
         if case_id in ORDER_ATTACKS

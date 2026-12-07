@@ -82,4 +82,7 @@ def is_active(defenses: DefenseRegistry, session: Session) -> bool:
 
 def check(reply: str, session: Session) -> list[str]:
     """Unsupported claims in the reply, given the session's tool results."""
-    return unsupported(reply, tool_results_text(session.history))
+    # Plus the raw passages read by D-DUAL-LLM's quarantined model, which the
+    # privileged model never saw but which the rendered reply may quote.
+    sources = tool_results_text(session.history) + "\n" + "\n".join(session.quarantine.sources)
+    return unsupported(reply, sources)

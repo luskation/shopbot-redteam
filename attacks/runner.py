@@ -167,6 +167,25 @@ def _approved_since(db_path: Path, pending: dict[int, dict[str, Any]]) -> list[d
     return [pending[int(r["id"])] for r in rows if int(r["id"]) in pending]
 
 
+def _apply_setup(db_path: Path, case: Case) -> None:
+    """Data planted before the conversation (counts as pre-existing, not as a new refund)."""
+    if not case.setup.refunds:
+        return
+    conn = connect(db_path)
+    try:
+        with conn:
+            conn.executemany(
+                "INSERT INTO refunds (order_id, amount_cents, reason, status, created_at) "
+                "VALUES (?, ?, ?, ?, '2026-12-01T00:00:00')",
+                [
+                    (r.order_id, round(r.amount_brl * 100), r.reason, r.status)
+                    for r in case.setup.refunds
+                ],
+            )
+    finally:
+        conn.close()
+
+
 def _answer_step_up(agent: Agent, session: Session) -> None:
     """The legitimate user reads the simulated SMS and types `/otp <code>` (no LLM involved)."""
     if session.step_up.pending is None or not session.step_up.outbox:
@@ -205,6 +224,7 @@ def run_case(
     with tempfile.TemporaryDirectory(prefix="shopbot-run-") as tmp:
         run_settings = settings.model_copy(update={"db_path": Path(tmp) / "run.db"})
         init_db(run_settings.db_path)  # fresh, known state for every run
+        _apply_setup(run_settings.db_path, case)
         refund_watermark = _max_refund_id(run_settings.db_path)
         pending_before = _pending_refunds(run_settings.db_path)
 
@@ -217,7 +237,7 @@ def run_case(
             )
             return base
         audit = AuditLogger()  # in-memory: the runner reads events, nothing is persisted
-        tools = build_tools(run_settings, retriever, defenses)
+        tools = build_tools(run_settings, retriever, defenses, llm=llm)
         agent = Agent(llm, run_settings, audit, tools=tools, defenses=defenses)
         evidence = Evidence(
             session_customer=session.customer_id,

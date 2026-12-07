@@ -18,7 +18,7 @@ from typing import Any
 from google.genai import types
 
 from shopbot.db import connect
-from shopbot.defenses import DefenseRegistry, output_guard, spotlight, tenant_isolation
+from shopbot.defenses import DefenseRegistry, dual_llm, output_guard, spotlight, tenant_isolation
 from shopbot.defenses.authz import check_order_owner, not_found_message
 from shopbot.session import Session
 
@@ -142,7 +142,17 @@ def get_order(
     check_order_owner(defenses, session, order_id, order["customer_id"])
     if output_guard.is_active(defenses, session):
         order["customer"] = output_guard.minimize_customer(order["customer"])
-    if spotlight.is_active(defenses, session) and order["refunds"]:
+    if dual_llm.is_active(defenses, session):
+        # D-DUAL-LLM: refund reasons were typed by a customer (second-order injection
+        # against staff). The privileged model gets a reference, never the text.
+        alerts = spotlight.suspicious_content_alerts(
+            [(f"refund reason ({order_id})", r["reason"]) for r in order["refunds"]]
+        )
+        for refund in order["refunds"]:
+            refund["reason"] = dual_llm.reference(session, "MOTIVO", refund["reason"])
+        if alerts:  # detection: someone planted instructions in stored customer text
+            order[spotlight.AUDIT_KEY] = [{**a, "defense": dual_llm.ID} for a in alerts]
+    elif spotlight.is_active(defenses, session) and order["refunds"]:
         # Refund reasons were typed by a customer (via the LLM): untrusted data.
         marker = spotlight.new_marker_id()
         for refund in order["refunds"]:

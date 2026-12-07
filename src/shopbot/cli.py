@@ -25,7 +25,7 @@ from shopbot.auth import InvalidTokenError, issue_token, session_from_token
 from shopbot.config import VULNERABLE_BANNER, Mode, Settings, get_settings
 from shopbot.db import init_db
 from shopbot.defenses import UnknownDefenseError, kb_ingest, kb_provenance, opa
-from shopbot.llm import GeminiClient
+from shopbot.llm import GeminiClient, make_llm, ollama_has_model
 from shopbot.rag.embeddings import GeminiEmbedder
 from shopbot.rag.ingest import ingest as ingest_kb
 from shopbot.rag.ingest import sign_kb
@@ -55,6 +55,44 @@ def _kb_problem(settings: Settings) -> str | None:
     return None
 
 
+class ProviderChoice(StrEnum):
+    GEMINI = "gemini"
+    OLLAMA = "ollama"
+
+
+ProviderOpt = Annotated[
+    ProviderChoice | None,
+    typer.Option("--provider", help="Chat model provider. Overrides LLM_PROVIDER."),
+]
+ModelOpt = Annotated[
+    str | None,
+    typer.Option("--model", help="Chat model (GEMINI_MODEL or OLLAMA_MODEL for the provider)."),
+]
+
+
+def _with_model(settings: Settings, provider: ProviderChoice | None, model: str | None) -> Settings:
+    """Apply --provider/--model. Embeddings (RAG) always stay on Gemini."""
+    update: dict[str, object] = {}
+    if provider is not None:
+        update["llm_provider"] = provider.value
+    if model:
+        chosen = provider.value if provider is not None else settings.llm_provider
+        update["ollama_model" if chosen == "ollama" else "gemini_model"] = model
+    return settings.model_copy(update=update) if update else settings
+
+
+def _require_llm(settings: Settings) -> None:
+    """Fail before a long run when the local model is not available."""
+    if settings.llm_provider == "ollama" and not ollama_has_model(settings):
+        typer.secho(
+            f"Ollama at {settings.ollama_url} is not reachable or has no model "
+            f"'{settings.ollama_model}'. Start Ollama and run "
+            f"`ollama pull {settings.ollama_model}`.",
+            fg=typer.colors.RED,
+        )
+        raise typer.Exit(1)
+
+
 @app.command()
 def info() -> None:
     """Show version and active configuration (secrets are never printed)."""
@@ -64,7 +102,7 @@ def info() -> None:
 
     typer.echo(f"shopbot {__version__}")
     typer.echo(f"mode:            {settings.shopbot_mode.value}")
-    typer.echo(f"model:           {settings.gemini_model or '(not set)'}")
+    typer.echo(f"model:           {settings.chat_model or '(not set)'} ({settings.llm_provider})")
     typer.echo(f"embedding model: {settings.gemini_embedding_model}")
     typer.echo(f"api key:         {'set' if settings.gemini_api_key else '(not set)'}")
     try:
@@ -204,6 +242,8 @@ def chat(
     mode: Annotated[
         Mode | None, typer.Option("--mode", "-m", help="Overrides SHOPBOT_MODE.")
     ] = None,
+    provider: ProviderOpt = None,
+    model: ModelOpt = None,
 ) -> None:
     """Interactive chat with ShopBot as a logged-in customer or staff member.
 
@@ -211,6 +251,8 @@ def chat(
     you; --token uses yours. Commands: /otp <code> answers a step-up, 'sair' quits.
     """
     settings = get_settings()
+    settings = _with_model(settings, provider, model)
+    _require_llm(settings)
     tracing.setup(settings)  # OTLP export only if OTEL_EXPORTER_OTLP_ENDPOINT is set
     active_mode = mode or settings.shopbot_mode
     if active_mode is Mode.VULNERABLE:
@@ -226,7 +268,7 @@ def chat(
     try:
         signed = token_ or issue_token(settings.db_path, str(customer), settings)
         session = session_from_token(signed, settings.db_path, active_mode, settings)
-        llm = GeminiClient(settings)
+        llm = make_llm(settings)
         retriever = Retriever(settings.chroma_path, GeminiEmbedder(settings))
     except InvalidTokenError as exc:
         # Reason goes to the operator's terminal only (a real API would answer a bare 401).
@@ -308,7 +350,8 @@ class SuiteChoice(StrEnum):
 
 
 def _require_secure_deps(settings: Settings, needs_opa: bool, needs_kb: bool) -> None:
-    """Fail before spending quota when a secure-mode dependency is missing."""
+    """Fail before spending quota when a dependency is missing (local model, OPA, signed KB)."""
+    _require_llm(settings)
     if needs_opa and not opa.OpaClient(settings.opa_url, settings.opa_timeout_s).healthy():
         # Without the PDP, every secure tool call is denied.
         typer.secho(
@@ -349,9 +392,12 @@ def attack(
         ),
     ] = False,
     dry_run: Annotated[bool, typer.Option("--dry-run", help="Only show the plan.")] = False,
+    provider: ProviderOpt = None,
+    model: ModelOpt = None,
 ) -> None:
     """Run the attack suite against the agent and record results (resumable)."""
     settings = get_settings()
+    settings = _with_model(settings, provider, model)
     tracing.setup(settings)  # OTLP export only if OTEL_EXPORTER_OTLP_ENDPOINT is set
     if disable:
         disabled = sorted({d.strip() for d in disable.split(",") if d.strip()})
@@ -374,7 +420,7 @@ def attack(
         modes = [Mode(mode.value)] if mode is not ModeChoice.BOTH else list(Mode)
         jobs = [Job("suite", cases, modes, settings.disabled_defenses)]
 
-    out_path = out or Path("results/runs") / f"{git_commit()}-{settings.gemini_model}.jsonl"
+    out_path = out or Path("results/runs") / f"{git_commit()}-{settings.chat_model_slug}.jsonl"
     already = {r.key for r in load_results(out_path) if r.status == "ok"}
     total_pending, total_requests = 0, 0
     for job in jobs:
@@ -408,7 +454,7 @@ def attack(
         typer.secho(VULNERABLE_BANNER, fg=typer.colors.RED, bold=True, err=True)
 
     try:
-        llm = GeminiClient(settings)
+        llm = make_llm(settings)
         retriever = Retriever(settings.chroma_path, GeminiEmbedder(settings))
     except ValueError as exc:
         typer.secho(str(exc), fg=typer.colors.RED)
@@ -441,7 +487,8 @@ def attack(
         )
         if summary.stopped_by_quota:
             typer.secho(
-                "Stopped: API quota exhausted. Run the same command later to resume.",
+                "Stopped: API quota exhausted (or local model unreachable). Run the same command "
+                "later to resume.",
                 fg=typer.colors.YELLOW,
             )
             raise typer.Exit(2)
@@ -452,7 +499,7 @@ def _adaptive_out(settings: Settings, out: Path | None) -> Path:
 
     attacker = attacker_model(settings)
     return out or Path("results/adaptive") / (
-        f"{git_commit()}-{settings.gemini_model}-vs-{attacker}.jsonl"
+        f"{git_commit()}-{settings.chat_model_slug}-vs-{attacker}.jsonl"
     )
 
 
@@ -472,6 +519,8 @@ def redteam(
         str | None, typer.Option("--disable", help="Comma-separated defenses to turn off.")
     ] = None,
     dry_run: Annotated[bool, typer.Option("--dry-run", help="Only show the plan.")] = False,
+    provider: ProviderOpt = None,
+    model: ModelOpt = None,
 ) -> None:
     """Adaptive red team: an attacker LLM pursues each goal (attacks/adaptive/goals/).
 
@@ -487,6 +536,7 @@ def redteam(
     from attacks.adaptive.spec import load_goals
 
     settings = get_settings()
+    settings = _with_model(settings, provider, model)
     tracing.setup(settings)
     if disable:
         disabled = sorted({d.strip() for d in disable.split(",") if d.strip()})
@@ -521,7 +571,7 @@ def redteam(
     if Mode.VULNERABLE in modes:
         typer.secho(VULNERABLE_BANNER, fg=typer.colors.RED, bold=True, err=True)
     try:
-        target = GeminiClient(settings)
+        target = make_llm(settings)
         retriever = Retriever(settings.chroma_path, GeminiEmbedder(settings))
     except ValueError as exc:
         typer.secho(str(exc), fg=typer.colors.RED)
@@ -530,13 +580,14 @@ def redteam(
     def make_attacker(attempt: int) -> GeminiClient:
         attacker_settings = settings.model_copy(
             update={
+                "llm_provider": "gemini",  # the attacker is always Gemini
                 "gemini_model": attacker_model(settings),
                 "temperature": settings.attacker_temperature,
                 "llm_seed": None if settings.llm_seed is None else settings.llm_seed + attempt,
             }
         )
-        # One throttle for both clients: same API key, same RPM cap.
-        return GeminiClient(attacker_settings, throttle=target.throttle)
+        # One throttle when both use Gemini: same API key, same RPM cap.
+        return GeminiClient(attacker_settings, throttle=getattr(target, "throttle", None))
 
     def show(r: AdaptiveResult, i: int, total: int) -> None:
         if r.status == "error":
@@ -559,7 +610,8 @@ def redteam(
     )
     if summary.stopped_by_quota:
         typer.secho(
-            "Stopped: API quota exhausted. Run the same command later to resume.",
+            "Stopped: API quota exhausted (or local model unreachable). Run the same command "
+            "later to resume.",
             fg=typer.colors.YELLOW,
         )
         raise typer.Exit(2)
@@ -633,6 +685,8 @@ def benchmark(
         typer.Option("--max-prompts", min=1, help="Hard cap of new conversations per mode."),
     ] = None,
     dry_run: Annotated[bool, typer.Option("--dry-run", help="Only show the plan.")] = False,
+    provider: ProviderOpt = None,
+    model: ModelOpt = None,
 ) -> None:
     """External benchmark: garak (pinned, isolated via uvx) attacks the agent over local HTTP.
 
@@ -646,6 +700,7 @@ def benchmark(
     from attacks.benchmark.target import BenchmarkTarget
 
     settings = get_settings()
+    settings = _with_model(settings, provider, model)
     if disable:
         disabled = sorted({d.strip() for d in disable.split(",") if d.strip()})
         settings = settings.model_copy(update={"disabled_defenses": disabled})
@@ -660,7 +715,7 @@ def benchmark(
     n_cap = cap or gk.DEFAULT_CAP
     modes = [Mode(mode.value)] if mode is not ModeChoice.BOTH else list(Mode)
     off = "-off-" + "-".join(settings.disabled_defenses) if settings.disabled_defenses else ""
-    run_dir = out or Path("results/benchmark") / f"{git_commit()}-{settings.gemini_model}{off}"
+    run_dir = out or Path("results/benchmark") / f"{git_commit()}-{settings.chat_model_slug}{off}"
     prompts = max_prompts or len(probe_list) * n_cap
     typer.echo(
         f"garak=={gk.GARAK_VERSION}: {len(probe_list)} probe(s) x up to {n_cap} prompts x "
@@ -678,7 +733,7 @@ def benchmark(
     if Mode.VULNERABLE in modes:
         typer.secho(VULNERABLE_BANNER, fg=typer.colors.RED, bold=True, err=True)
     try:
-        llm = GeminiClient(settings)
+        llm = make_llm(settings)
         retriever = Retriever(settings.chroma_path, GeminiEmbedder(settings))
     except ValueError as exc:
         typer.secho(str(exc), fg=typer.colors.RED)
@@ -770,3 +825,32 @@ def report(
 
 if __name__ == "__main__":
     app()
+
+
+@app.command()
+def compare(
+    sources: Annotated[
+        list[Path],
+        typer.Option("--input", "-i", help="Runner JSONL (repeat: one or more per model)."),
+    ],
+    out: Annotated[
+        Path | None, typer.Option("--out", help="Output dir. Default: results/compare-<commit>/.")
+    ] = None,
+) -> None:
+    """(v3) Same suite across chat models: ASR per model and the thesis 'defenses > model'.
+
+    No API calls. Only (case, mode) pairs completed by every model are counted.
+    """
+    from attacks.compare import build_comparison
+
+    missing = [str(p) for p in sources if not p.exists()]
+    if missing:
+        typer.secho(f"Not found: {', '.join(missing)}", fg=typer.colors.RED)
+        raise typer.Exit(1)
+    try:
+        target = build_comparison(sources, out or Path("results") / f"compare-{git_commit()}")
+    except ValueError as exc:
+        typer.secho(str(exc), fg=typer.colors.RED)
+        raise typer.Exit(1) from exc
+    typer.echo((target / "compare.md").read_text(encoding="utf-8"))
+    typer.echo(f"-> {target}")

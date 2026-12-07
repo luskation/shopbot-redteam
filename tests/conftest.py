@@ -23,6 +23,9 @@ ENV_VARS = (
     "AUDIT_LOG_PATH",
     "JWT_SECRET",
     "OPA_URL",
+    "LLM_PROVIDER",
+    "OLLAMA_MODEL",
+    "OLLAMA_URL",
 )
 
 

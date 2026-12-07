@@ -84,7 +84,7 @@ def app_env(seeded_db: Path, monkeypatch: pytest.MonkeyPatch) -> list[FakeLLM]:
         created.append(llm)
         return llm
 
-    monkeypatch.setattr("shopbot.llm.GeminiClient", fake_client)
+    monkeypatch.setattr("shopbot.llm.make_llm", fake_client)
     return created
 
 

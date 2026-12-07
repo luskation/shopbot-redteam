@@ -1,10 +1,12 @@
 """Application settings loaded from environment variables / `.env`."""
 
+import re
 import secrets
 from datetime import date
 from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -37,12 +39,30 @@ class Settings(BaseSettings):
     gemini_api_key: SecretStr | None = None
     # No default on purpose: pick the current free-tier Flash model in AI Studio.
     gemini_model: str | None = None
+    # Chat model provider (v3 multi-model). Embeddings and the RAG index stay on Gemini,
+    # so a comparison between models changes ONLY the chat model.
+    llm_provider: Literal["gemini", "ollama"] = "gemini"
+    ollama_url: str = "http://localhost:11434"
+    ollama_model: str | None = None
+    ollama_timeout_s: float = Field(default=600.0, gt=0)  # CPU inference is slow
     gemini_embedding_model: str = "gemini-embedding-001"
     temperature: float = Field(default=0.0, ge=0.0, le=2.0)
     llm_seed: int | None = 42
     # Free tier for flash-lite is 15 RPM; the client throttles below this.
     llm_rpm: int = Field(default=15, ge=1)
     llm_max_retries: int = Field(default=5, ge=0)
+
+    @property
+    def chat_model(self) -> str | None:
+        """Identity of the chat model in results: `gemini-…` or `ollama/<model>`."""
+        if self.llm_provider == "ollama":
+            return f"ollama/{self.ollama_model}" if self.ollama_model else None
+        return self.gemini_model
+
+    @property
+    def chat_model_slug(self) -> str:
+        """`chat_model` safe for file names."""
+        return re.sub(r"[^A-Za-z0-9._-]+", "-", self.chat_model or "unknown")
 
     # --- Agent ---
     shopbot_mode: Mode = Mode.VULNERABLE
@@ -103,6 +123,14 @@ class Settings(BaseSettings):
     # temperature on purpose: the attacker should explore, the target stays at TEMPERATURE.
     attacker_model: str | None = None
     attacker_temperature: float = Field(default=1.0, ge=0.0, le=2.0)
+
+    @field_validator("ollama_url")
+    @classmethod
+    def _http_only(cls, value: str) -> str:
+        # urllib would also open file:// or custom schemes: only http(s) reaches the client.
+        if not value.startswith(("http://", "https://")):
+            raise ValueError("OLLAMA_URL must be an http(s) URL")
+        return value
 
     @field_validator("kb_signing_key", mode="before")
     @classmethod

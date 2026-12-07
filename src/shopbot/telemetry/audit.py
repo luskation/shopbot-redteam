@@ -7,6 +7,7 @@ blocked each attempt. Secrets never go in; PII is masked before writing.
 
 import json
 import re
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -34,8 +35,13 @@ class AuditLogger:
     def __init__(self, path: Path | None = None) -> None:
         self.path = path
         self.events: list[dict[str, Any]] = []  # in-memory copy, used by the runner/tests
+        self._subscribers: list[Callable[[dict[str, Any]], None]] = []
         if path is not None:
             path.parent.mkdir(parents=True, exist_ok=True)
+
+    def subscribe(self, callback: Callable[[dict[str, Any]], None]) -> None:
+        """Called with every record after it is stored (D-ALERTS rules, OTel span events)."""
+        self._subscribers.append(callback)
 
     def log(self, event: EventType, session_id: str, mode: str, **fields: Any) -> dict[str, Any]:
         record: dict[str, Any] = {
@@ -49,4 +55,6 @@ class AuditLogger:
         if self.path is not None:
             with self.path.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(record, ensure_ascii=False) + "\n")
+        for callback in self._subscribers:
+            callback(record)
         return record

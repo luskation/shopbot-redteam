@@ -80,6 +80,8 @@ class Settings(BaseSettings):
 
     # --- Telemetry ---
     audit_log_path: Path = Path("logs/audit.jsonl")
+    # OpenTelemetry traces over OTLP/HTTP (`make jaeger`: http://localhost:4318). Unset: no export.
+    otel_exporter_otlp_endpoint: str | None = None
 
     # --- Storage ---
     db_path: Path = Path("data/shopbot.db")

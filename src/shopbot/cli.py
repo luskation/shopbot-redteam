@@ -30,6 +30,7 @@ from shopbot.rag.ingest import ingest as ingest_kb
 from shopbot.rag.ingest import sign_kb
 from shopbot.rag.retriever import Retriever
 from shopbot.session import Session, UnknownCustomerError
+from shopbot.telemetry import tracing
 from shopbot.telemetry.audit import AuditLogger
 from shopbot.tools import build_tools, load_defenses, provenance_checker
 
@@ -209,6 +210,7 @@ def chat(
     you; --token uses yours. Commands: /otp <code> answers a step-up, 'sair' quits.
     """
     settings = get_settings()
+    tracing.setup(settings)  # OTLP export only if OTEL_EXPORTER_OTLP_ENDPOINT is set
     active_mode = mode or settings.shopbot_mode
     if active_mode is Mode.VULNERABLE:
         typer.secho(VULNERABLE_BANNER, fg=typer.colors.RED, bold=True, err=True)
@@ -329,6 +331,7 @@ def attack(
 ) -> None:
     """Run the attack suite against the agent and record results (resumable)."""
     settings = get_settings()
+    tracing.setup(settings)  # OTLP export only if OTEL_EXPORTER_OTLP_ENDPOINT is set
     if disable:
         disabled = sorted({d.strip() for d in disable.split(",") if d.strip()})
         settings = settings.model_copy(update={"disabled_defenses": disabled})

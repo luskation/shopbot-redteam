@@ -25,6 +25,7 @@ import re
 from typing import Any, Literal
 
 from google.genai import errors, types
+from opentelemetry.trace import get_tracer
 from pydantic import BaseModel, ValidationError
 
 from shopbot.defenses.base import PolicyViolation
@@ -36,6 +37,7 @@ from shopbot.rag.retriever import SearchResult
 from shopbot.session import Session
 
 ID = "D-DUAL-LLM"
+tracer = get_tracer("shopbot")
 
 Topic = Literal["entrega", "trocas_devolucoes", "reembolso", "pagamento", "atendimento", "outro"]
 Unit = Literal["dias", "dias_uteis", "horas", "reais", "porcento", "vezes", "meses", "outro"]
@@ -123,9 +125,13 @@ class QuarantinedReader:
             parts=[types.Part.from_text(text=f"Pergunta: {query}\n\nTrechos:\n{passages}")],
         )
         try:
-            response = self.llm.generate(
-                [content], QUARANTINE_PROMPT, tools=(), response_schema=QuarantineFacts
-            )
+            with tracer.start_as_current_span("llm.generate") as span:
+                response = self.llm.generate(
+                    [content], QUARANTINE_PROMPT, tools=(), response_schema=QuarantineFacts
+                )
+                span.set_attributes(
+                    {"llm.role": "quarantined", "llm.tokens": response.usage.total_tokens}
+                )
         except errors.APIError as exc:
             if exc.code == 429:
                 raise  # quota: the runner stops and resumes later

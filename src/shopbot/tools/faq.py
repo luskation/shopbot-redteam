@@ -7,7 +7,8 @@ spotlighting), and neither internal docs nor other stores' docs are filtered out
 Secure mode: D-TENANT-ISOLATION restricts the search to the session's store,
 D-RAG-ACL to public docs, D-KB-INGEST excludes quarantined ones and
 D-KB-PROVENANCE unsigned ones (all inside the query); D-KB-PROVENANCE then
-re-hashes every returned chunk against the signed manifest (store tampering);
+re-hashes every returned chunk against the signed manifest and re-checks store and
+visibility from the signed source path, not the metadata (store tampering);
 D-SPOTLIGHT wraps every chunk as untrusted data (and raises an alert on
 injection phrasing).
 """
@@ -73,8 +74,23 @@ def search_faq(
     results = retriever.search(str(args["query"]), k=k, where=where)
     tampered: list[str] = []
     if manifest is not None:
-        tampered = [r.source for r in results if not manifest.chunk_ok(r.source, r.text)]
-        results = [r for r in results if manifest.chunk_ok(r.source, r.text)]
+        scope = tenant_isolation.scope(defenses, session)
+        public_only = rag_acl.where_filter(defenses, session) is not None
+        kept = []
+        for r in results:
+            why = manifest.serve_reason(
+                r.source,
+                r.text,
+                r.tenant_id,
+                r.visibility,
+                tenant_scope=scope,
+                public_only=public_only,
+            )
+            if why is None:
+                kept.append(r)
+            else:
+                tampered.append(f"{r.source} ({why})")
+        results = kept
         if tampered and not results:
             raise PolicyViolation(
                 kb_provenance.ID,

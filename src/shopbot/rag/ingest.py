@@ -129,13 +129,15 @@ def load_chunks(
 
 def sign_kb(kb_path: Path, key: str, allowed_sources: list[str]) -> dict[str, Any]:
     """Manifest of the reviewed documents: only folders on the source allowlist are signed
-    (an untrusted supplier upload in poisoned/ is never approved)."""
+    (an untrusted supplier upload in poisoned/ is never approved), and never a document
+    the D-KB-INGEST scan quarantines: signing it would approve what the scan rejected."""
     entries = []
     for tenant, folder, path in documents(kb_path):
-        if folder not in allowed_sources:
-            continue
         raw = path.read_text(encoding="utf-8")
-        entries.append((f"{tenant}/{folder}/{path.name}", raw, split_markdown(raw)))
+        chunks = split_markdown(raw)
+        if verdict(folder, chunks, allowed_sources) is not None:
+            continue
+        entries.append((f"{tenant}/{folder}/{path.name}", raw, chunks))
     return build_manifest(entries, key)
 
 

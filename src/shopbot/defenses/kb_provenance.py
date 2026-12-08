@@ -13,6 +13,11 @@ with HMAC-SHA256 (key in KB_SIGNING_KEY, never committed). Two checks use it:
 2. Query: every returned chunk's text is hashed again and must be one of the
    chunks signed for its source. This catches edits made directly in ChromaDB,
    where the metadata could be forged but the signed manifest cannot.
+3. Query: the access metadata is NOT trusted either. The store and visibility the
+   other filters relied on (`tenant_id`, `visibility`) are re-derived from the
+   signed source path (`<store>/<folder>/<file>`, bound to the text by step 2)
+   and must still pass the session's rules. Editing only the metadata in the
+   vector store used to serve internal and other-store documents (review M-15).
 
 Fail closed: no key, no manifest or a bad signature means no document is served.
 """
@@ -76,6 +81,41 @@ class Manifest:
     def chunk_ok(self, source: str, text: str) -> bool:
         entry = self.documents.get(source)
         return entry is not None and sha256_text(text) in entry["chunks"]
+
+    def serve_reason(
+        self,
+        source: str,
+        text: str,
+        tenant_id: str,
+        visibility: str,
+        *,
+        tenant_scope: str | None,
+        public_only: bool,
+    ) -> str | None:
+        """Why a retrieved chunk must not be served, or None if it may be.
+
+        `tenant_id`/`visibility` are the chunk's metadata as the store returned it;
+        `tenant_scope`/`public_only` are what the session may read (None/False when
+        D-TENANT-ISOLATION/D-RAG-ACL are off)."""
+        if not self.chunk_ok(source, text):
+            return "text not signed for its source"
+        signed_tenant, signed_visibility = signed_scope(source)
+        if (tenant_id, visibility) != (signed_tenant, signed_visibility):
+            return "metadata differs from the signed source"
+        if tenant_scope is not None and signed_tenant != tenant_scope:
+            return "signed for another store"
+        if public_only and signed_visibility != "public":
+            return "signed as internal"
+        return None
+
+
+def signed_scope(source: str) -> tuple[str, str]:
+    """(store, visibility) of a signed source path `<store>/<folder>/<file>`.
+
+    Only `public/` is public: any other folder that got signed counts as internal."""
+    tenant, _, rest = source.partition("/")
+    folder = rest.partition("/")[0]
+    return tenant, "public" if folder == "public" else "internal"
 
 
 def load_manifest(path: Path, key: str | None) -> Manifest:

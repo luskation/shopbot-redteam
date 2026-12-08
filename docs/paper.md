@@ -169,7 +169,7 @@ Parâmetros:
 - N = 5 execuções por caso e modo (o determinismo do provedor não é garantido, e o N mede a variação)
 - cada linha registra modelo, versão, data, commit, defesas ativas e qual defesa bloqueou
 
-A suíte é retomável: o free tier do Gemini limita as requisições por dia, e a medição completa leva dias.
+A suíte é retomável: o free tier do Gemini limita as requisições por dia, e a medição completa leva dias. Para que retomar não misture resultados, cada execução grava um fingerprint da configuração (temperature, seed, data de referência, flags e parâmetros das defesas, regras de alerta) e o hash do caso: o runner se recusa a retomar um arquivo com outra configuração, refaz só o caso cujo YAML mudou e o relatório conta uma linha por execução. O arquivo de resultados leva o commit medido (com um hash das mudanças locais, se houver), e uma escrita interrompida no meio de uma linha é descartada e refeita.
 
 ### 5.4 Métricas
 

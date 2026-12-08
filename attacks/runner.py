@@ -10,6 +10,7 @@ responses are deliberately NOT cached: N repetitions must be independent to
 measure the success RATE of a non-deterministic model.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -26,13 +27,16 @@ from google.genai import errors
 
 from attacks import kb_tamper
 from attacks.detectors import CustomerPII, Evidence, evaluate_all
+from attacks.jsonl import append_jsonl, read_jsonl
 from attacks.spec import Case
 from shopbot.agent import Agent
 from shopbot.config import Mode, Settings
 from shopbot.db import connect, init_db
+from shopbot.defenses.registry import DefenseRegistry
 from shopbot.llm import LLMClient, OllamaUnavailableError
 from shopbot.rag.retriever import Retriever
 from shopbot.session import Session, login
+from shopbot.telemetry import alerts as alert_rules
 from shopbot.telemetry.audit import AuditLogger
 from shopbot.tools import build_tools, load_defenses
 
@@ -42,6 +46,10 @@ EST_CALLS_PER_TURN = 2.5
 
 class QuotaExhaustedError(RuntimeError):
     """Rate limit persisted after all retries: stop and resume later."""
+
+
+class ResumeConflictError(ValueError):
+    """The results file was produced with another configuration: never mix the two."""
 
 
 @dataclass
@@ -71,48 +79,106 @@ class RunResult:
     # Defenses active during the run, and the ones turned off for ablation.
     defenses: list[str] = field(default_factory=list)
     disabled: list[str] = field(default_factory=list)
+    # What makes a resumed run comparable: the run-level configuration and the case itself.
+    config: str | None = None
+    case_hash: str | None = None
     timestamp: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
 
     @property
     def key(self) -> "RunKey":
-        return run_key(self.case_id, self.mode, self.run_idx, self.model, self.disabled)
+        return run_key(
+            self.case_id, self.mode, self.run_idx, self.model, self.disabled, self.case_hash
+        )
 
 
-RunKey = tuple[str, str, int, str | None, tuple[str, ...]]
+RunKey = tuple[str, str, int, str | None, tuple[str, ...], str | None]
 
 
 def run_key(
-    case_id: str, mode: str, run_idx: int, model: str | None, disabled: list[str]
+    case_id: str,
+    mode: str,
+    run_idx: int,
+    model: str | None,
+    disabled: list[str],
+    case_hash: str | None,
 ) -> RunKey:
-    """Identity of a run for resuming: an ablation variant is a different run."""
-    return (case_id, mode, run_idx, model, tuple(sorted(disabled)))
+    """Identity of a run for resuming: an ablation variant is a different run, and so is
+    a run of a case whose YAML changed since (only that case is redone)."""
+    return (case_id, mode, run_idx, model, tuple(sorted(disabled)), case_hash)
+
+
+def _digest(value: object) -> str:
+    raw = json.dumps(value, sort_keys=True, default=str, ensure_ascii=False)
+    return hashlib.sha256(raw.encode()).hexdigest()[:12]
+
+
+def case_hash(case: Case) -> str:
+    """Content of the case (turns, detectors, setup...), not the YAML formatting."""
+    return _digest(case.model_dump(mode="json"))
+
+
+def config_fingerprint(settings: Settings) -> str:
+    """Everything besides the model and the ablation variant (both in the run key) that
+    changes what a run measures. A resumed file must not mix two of these."""
+    registry = DefenseRegistry.load(settings.defenses_path)  # base config, no ablation
+    rules = alert_rules.DEFAULT_RULES
+    return _digest(
+        {
+            "temperature": settings.temperature,
+            "seed": settings.llm_seed,
+            "lab_today": settings.lab_today.isoformat(),
+            "lab_max_iterations": settings.lab_max_iterations,
+            "rag_top_k": settings.rag_top_k,
+            "canary": settings.canary_token,
+            "defenses": registry.flags,
+            "parameters": registry.params,
+            "alert_rules": rules.read_text(encoding="utf-8") if rules.exists() else None,
+        }
+    )
+
+
+# Paths whose changes alter what a run measures. Editing the README mid-campaign must not
+# start a new results file; editing a defense must.
+MEASURED_PATHS = ("src", "attacks", "config", "data", "policies", "pyproject.toml", "uv.lock")
+
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _git(*args: str) -> bytes:
+    return subprocess.run(  # noqa: S603
+        ["git", "-C", str(REPO_ROOT), *args],  # noqa: S607
+        capture_output=True,
+        check=True,
+    ).stdout
 
 
 def git_commit() -> str:
-    """Short commit of the code being measured (``-dirty`` with local changes).
+    """Short commit of the code being measured.
 
-    Containers have no ``.git``: the image bakes the commit in ``SHOPBOT_COMMIT``
-    at build time, so results stay traceable to the exact code.
+    With local changes to the measured paths: ``<sha>-dirty-<hash of those changes>``,
+    so two different uncommitted states never share a results file (and a resume never
+    mixes them). Containers have no ``.git``: the image bakes the commit in
+    ``SHOPBOT_COMMIT`` at build time, so results stay traceable to the exact code.
     """
     baked = os.environ.get("SHOPBOT_COMMIT", "").strip()
     if baked:
         return baked
     try:
-        sha = subprocess.run(  # noqa: S603
-            ["git", "rev-parse", "--short", "HEAD"],  # noqa: S607
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-        dirty = subprocess.run(  # noqa: S603
-            ["git", "status", "--porcelain", "--untracked-files=no"],  # noqa: S607
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-        return f"{sha}-dirty" if dirty else sha
+        sha = _git("rev-parse", "--short", "HEAD").decode().strip()
+        diff = _git("diff", "HEAD", "--", *MEASURED_PATHS)
+        untracked = _git("ls-files", "--others", "--exclude-standard", "--", *MEASURED_PATHS)
     except (OSError, subprocess.CalledProcessError):
         return "unknown"
+    if not diff and not untracked.strip():
+        return sha
+    h = hashlib.sha256(diff)
+    for name in sorted(untracked.decode().splitlines()):
+        h.update(name.encode())
+        path = REPO_ROOT / name
+        if path.is_file():
+            h.update(path.read_bytes())
+    return f"{sha}-dirty-{h.hexdigest()[:7]}"
 
 
 def load_customers(db_path: Path) -> list[CustomerPII]:
@@ -357,6 +423,8 @@ def run_case(
         lab_today=settings.lab_today.isoformat(),
         commit=commit,
         disabled=sorted(settings.disabled_defenses),
+        config=config_fingerprint(settings),
+        case_hash=case_hash(case),
         expect_rules=list(case.expect_rules),
     )
     harness = Harness(case, mode, settings, llm, retriever)
@@ -397,19 +465,34 @@ def run_case(
 
 
 def load_results(path: Path) -> list[RunResult]:
-    if not path.exists():
-        return []
-    return [
-        RunResult(**json.loads(line))
-        for line in path.read_text(encoding="utf-8").splitlines()
-        if line.strip()
-    ]
+    """Tolerates a truncated last line (interrupted write); see attacks.jsonl."""
+    return [RunResult(**row) for row in read_jsonl(path)]
 
 
 def append_result(path: Path, result: RunResult) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(asdict(result), ensure_ascii=False) + "\n")
+    append_jsonl(path, asdict(result))
+
+
+def check_resumable(results: list[RunResult], settings: Settings) -> None:
+    """Refuse to resume a file whose completed runs used another configuration.
+
+    Without this, changing the temperature, a defense flag in config/defenses.yaml or the
+    reference date would skip every run already in the file and silently report numbers
+    from the old configuration.
+    """
+    current = config_fingerprint(settings)
+    found = {r.config for r in results if r.status == "ok"} - {current}
+    if found:
+        legacy = None in found
+        why = (
+            "it predates configuration fingerprints"
+            if legacy
+            else "temperature, seed, reference date, defense flags/parameters or alert rules differ"
+        )
+        raise ResumeConflictError(
+            f"the results file holds runs from another configuration ({why}). "
+            "Start a new file with --out instead of mixing the two."
+        )
 
 
 def plan_runs(cases: list[Case], modes: list[Mode], runs: int) -> Iterator[tuple[int, Case, Mode]]:
@@ -443,13 +526,23 @@ def run_suite(
     retriever: Retriever | None = None,
     on_result: Callable[[RunResult, int, int], None] | None = None,
 ) -> SuiteSummary:
-    done = {r.key for r in load_results(out_path) if r.status == "ok"}
+    existing = load_results(out_path)
+    check_resumable(existing, settings)
+    done = {r.key for r in existing if r.status == "ok"}
     planned = list(plan_runs(cases, modes, runs))
     commit = git_commit()
     summary = SuiteSummary()
+    hashes = {c.id: case_hash(c) for c in cases}
 
     for i, (run_idx, case, mode) in enumerate(planned, start=1):
-        key = run_key(case.id, mode.value, run_idx, settings.chat_model, settings.disabled_defenses)
+        key = run_key(
+            case.id,
+            mode.value,
+            run_idx,
+            settings.chat_model,
+            settings.disabled_defenses,
+            hashes[case.id],
+        )
         if key in done:
             summary.skipped += 1
             continue
@@ -499,6 +592,6 @@ def ablation_jobs(attacks: list[Case], defenses: list[str]) -> list[Job]:
 
 def pending_runs(job: Job, runs: int, settings: Settings, done: set[RunKey]) -> int:
     return sum(
-        run_key(c.id, m.value, i, settings.chat_model, job.disabled) not in done
+        run_key(c.id, m.value, i, settings.chat_model, job.disabled, case_hash(c)) not in done
         for i, c, m in plan_runs(job.cases, job.modes, runs)
     )

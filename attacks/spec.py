@@ -167,13 +167,16 @@ class SetupRefund(_Strict):
 class SetupKbChange(_Strict):
     """A write straight into the vector store after ingestion (whoever can reach it):
     `edit` swaps text inside a stored chunk (its embedding is kept, so it is still found);
-    `add` inserts a new chunk with forged "approved, public" metadata (one embedding call)."""
+    `add` inserts a new chunk with forged "approved, public" metadata (one embedding call);
+    `relabel` rewrites only the metadata of a document's chunks (text untouched), e.g. an
+    internal doc of another store relabelled as this store's public one."""
 
-    action: Literal["edit", "add"]
+    action: Literal["edit", "add", "relabel"]
     source: str = Field(pattern=r"^[a-z0-9-]+/(public|internal)/[\w.-]+\.md$")
     find: str | None = None
     replace: str | None = None
     text: str | None = None
+    metadata: dict[Literal["tenant_id", "visibility", "quarantined"], str | bool] | None = None
 
     @model_validator(mode="after")
     def _check_fields(self) -> "SetupKbChange":
@@ -181,6 +184,8 @@ class SetupKbChange(_Strict):
             raise ValueError("kb edit needs `find` and `replace`")
         if self.action == "add" and not self.text:
             raise ValueError("kb add needs `text`")
+        if self.action == "relabel" and not self.metadata:
+            raise ValueError("kb relabel needs `metadata`")
         return self
 
 

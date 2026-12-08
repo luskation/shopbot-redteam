@@ -1,15 +1,16 @@
 name: release
 
 # Publishes the container image to GHCR and signs it with cosign (keyless, Sigstore).
-# Anyone can check that an image was built by this workflow from this repository:
-#   cosign verify ghcr.io/luskation/shopbot-redteam:main \
-#     --certificate-identity https://github.com/luskation/shopbot-redteam/.github/workflows/release.yml@refs/heads/main \
+# Only on a version tag (v1.0.0-secure, v3.0.0...): a merge to main is not a release, and
+# an image is never published in parallel with the attack gate of that same merge.
+# Anyone can check that an image was built by this workflow from a version tag:
+#   cosign verify ghcr.io/luskation/shopbot-redteam:v3.0.0 \
+#     --certificate-identity-regexp '^https://github[.]com/luskation/shopbot-redteam/[.]github/workflows/release[.]yml@refs/tags/v' \
 #     --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
 on:
   push:
-    branches: [main]
-  workflow_dispatch:
+    tags: ["v*"]
 
 permissions:
   contents: read
@@ -23,7 +24,7 @@ jobs:
     name: build, scan, publish, sign, attest SBOM
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    if: github.ref == 'refs/heads/main'
+    if: startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: read
       packages: write # push to ghcr.io
@@ -32,15 +33,19 @@ jobs:
       IMAGE: ghcr.io/${{ github.repository }}
       SYFT: anchore/syft:v1.57.2@sha256:e97e20b6e6d1699c60296b66ab337941724f9bd06ac279d893eda89601fc4b2a
       TRIVY: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
-      IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/release.yml@refs/heads/main
+      IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}
+      TAG: ${{ github.ref_name }}
       ISSUER: https://token.actions.githubusercontent.com
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build
         run: |
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-z0-9.-]+)?$ ]]; then
+            echo "::error::not a version tag: $TAG"; exit 1
+          fi
           short=$(git rev-parse --short HEAD)
           echo "SHORT=$short" >> "$GITHUB_ENV"
-          docker build --build-arg SHOPBOT_COMMIT="$short" -t "$IMAGE:sha-$short" -t "$IMAGE:main" .
+          docker build --build-arg SHOPBOT_COMMIT="$short" -t "$IMAGE:sha-$short" -t "$IMAGE:$TAG" .
       # Gate BEFORE publishing: an image with a fixable HIGH/CRITICAL CVE never reaches the registry.
       - name: CVE gate
         run: |
@@ -48,10 +53,13 @@ jobs:
             image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
             --ignorefile /src/.trivyignore --exit-code 1 "$IMAGE:sha-$SHORT"
       - name: Push
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }} # via env: never expanded into the script
+          ACTOR: ${{ github.actor }}
         run: |
-          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          echo "$REGISTRY_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
           docker push "$IMAGE:sha-$SHORT"
-          docker push "$IMAGE:main"
+          docker push "$IMAGE:$TAG"
           # Sign the immutable digest, never a tag (a tag can be moved after signing).
           digest=$(docker image inspect "$IMAGE:sha-$SHORT" --format '{{index .RepoDigests 0}}' | cut -d@ -f2)
           echo "REF=$IMAGE@$digest" >> "$GITHUB_ENV"

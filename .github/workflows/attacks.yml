@@ -11,7 +11,17 @@ name: attacks
 on:
   push:
     branches: [main]
-    paths: ["src/**", "attacks/**", "config/**", "data/**"]
+    # Anything that changes what the agent does: code, cases, config, KB, the Rego behind
+    # D-OPA, dependencies (e.g. a Dependabot bump of google-genai) and this workflow.
+    paths:
+      - "src/**"
+      - "attacks/**"
+      - "config/**"
+      - "data/**"
+      - "policies/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/attacks.yml"
   workflow_dispatch:
     inputs:
       mode:
@@ -74,23 +84,55 @@ jobs:
           uv run shopbot ingest
       - name: Attack
         id: attack
+        env:
+          # Inputs reach the script through env, never interpolated into it (no template
+          # injection), and are validated before use. On push they are empty: smoke set.
+          INPUT_MODE: ${{ inputs.mode || 'secure' }}
+          INPUT_RUNS: ${{ inputs.runs || '1' }}
+          INPUT_ONLY: ${{ inputs.only }}
+          INPUT_ABLATION: ${{ inputs.ablation || false }}
+          EVENT: ${{ github.event_name }}
         run: |
+          case "$INPUT_MODE" in secure|both|vulnerable) ;; *) echo "::error::invalid mode"; exit 1 ;; esac
+          if ! [[ "$INPUT_RUNS" =~ ^[1-9][0-9]?$ ]]; then
+            echo "::error::runs must be an integer from 1 to 99"; exit 1
+          fi
+          if ! [[ "$INPUT_ONLY" =~ ^[A-Z0-9,-]*$ ]]; then
+            echo "::error::only takes case ids, e.g. PI-001,BEN-001"; exit 1
+          fi
           set +e
-          if [ "${{ inputs.ablation }}" = "true" ]; then
-            uv run shopbot attack --ablation --runs "${{ inputs.runs || '1' }}" --out "$OUT"
+          if [ "$INPUT_ABLATION" = "true" ]; then
+            uv run shopbot attack --ablation --runs "$INPUT_RUNS" --out "$OUT"
           else
-            only="${{ inputs.only }}"
-            uv run shopbot attack --mode "${{ inputs.mode || 'secure' }}" \
-              --runs "${{ inputs.runs || '1' }}" --only "${only:-$SMOKE_CASES}" --out "$OUT"
+            uv run shopbot attack --mode "$INPUT_MODE" --runs "$INPUT_RUNS" \
+              --only "${INPUT_ONLY:-$SMOKE_CASES}" --out "$OUT"
           fi
           code=$?
+          set -e
           if [ $code -eq 2 ]; then
+            if [ "$EVENT" = "push" ]; then
+              # The smoke set is the evidence behind the merge: cut short, it proves nothing.
+              echo "::error::API quota exhausted before the smoke set finished: no evidence, no pass."
+              exit 1
+            fi
             echo "::warning::API quota exhausted: the report covers only the runs completed."
           elif [ $code -ne 0 ]; then
             exit $code
           fi
-      - name: Report + regression gate
-        run: uv run shopbot report -i "$OUT" --out results/ci-report --gate
+      - name: Report (+ regression gate on the smoke set)
+        env:
+          INPUT_MODE: ${{ inputs.mode || 'secure' }}
+          INPUT_ONLY: ${{ inputs.only }}
+          INPUT_ABLATION: ${{ inputs.ablation || false }}
+        run: |
+          # The thresholds are sized for the smoke set with secure mode measured. An ablation,
+          # a vulnerable-only run or a custom subset is exploratory: report only, no gate.
+          gate="--gate"
+          if [ "$INPUT_ABLATION" = "true" ] || [ "$INPUT_MODE" = "vulnerable" ] || [ -n "$INPUT_ONLY" ]; then
+            gate=""
+            echo "::notice::Exploratory run (ablation, vulnerable-only or custom subset): report without the gate."
+          fi
+          uv run shopbot report -i "$OUT" --out results/ci-report $gate
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

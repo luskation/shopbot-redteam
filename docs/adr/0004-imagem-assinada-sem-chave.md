@@ -20,7 +20,7 @@ Além disso, imagens base e GitHub Actions eram referenciadas por tag. Uma tag p
 2. **Menos actions de terceiros:** syft e trivy rodam de imagens fixadas por digest, e o build e o push usam a CLI do Docker. As únicas actions de terceiros são `setup-uv`, `setup-opa`, `gitleaks` e `cosign-installer`, todas por SHA.
 3. **SBOM (syft, CycloneDX)** em todo PR, como artifact, e do digest publicado, como atestação assinada.
 4. **Trivy** reprova CVE `HIGH`/`CRITICAL` **com correção disponível** e má configuração `MEDIUM`+ do `Dockerfile`/compose. Exceções ficam em `.trivyignore`, com motivo e data de revisão. No `release.yml`, o scan roda **antes** do push: uma imagem reprovada nunca chega ao registry.
-5. **Publicação no GHCR** a cada push na `main` (`:main` e `:sha-<commit>`), e **assinatura keyless** do **digest** com cosign. O OIDC do GitHub emite um certificado de curta duração para a identidade do workflow, e a assinatura fica no log público de transparência do Sigstore (Rekor). O próprio job verifica a assinatura e a atestação, com o mesmo comando que um consumidor usaria.
+5. **Publicação no GHCR** só em tag de versão `v*` (`:<tag>` e `:sha-<commit>`), e **assinatura keyless** do **digest** com cosign. O OIDC do GitHub emite um certificado de curta duração para a identidade do workflow, e a assinatura fica no log público de transparência do Sigstore (Rekor). O próprio job verifica a assinatura e a atestação, com o mesmo comando que um consumidor usaria.
 6. **`apt-get upgrade` no build:** a imagem base fixada atrasa em relação às correções do Debian. Na primeira varredura, o trivy achou 7 CVEs `HIGH` corrigíveis (openssl, zstd), e o upgrade zerou a lista.
 
 ## Alternativas consideradas
@@ -32,7 +32,8 @@ Além disso, imagens base e GitHub Actions eram referenciadas por tag. Uma tag p
 
 ## Consequências
 
-- A assinatura prova **origem** (este workflow, este repositório, este commit), não que o código foi bem revisado. Quem consegue mudar a `main` produz uma imagem assinada válida: por isso a `main` é protegida e tudo entra via PR.
+- A assinatura prova **origem** (este workflow, este repositório, este commit), não que o código foi bem revisado. Quem consegue mudar a `main` e criar uma tag `v*` produz uma imagem assinada válida: por isso a `main` é protegida (ruleset: PR com `ci` e `security` obrigatórios) e tudo entra via PR.
+- **Atualização (2026-12):** a publicação passou de "todo push na `main`" para "só tag `v*`". Antes, a imagem do merge era publicada e assinada em paralelo com o gate de ataques do mesmo merge, sem esperar por ele. A identidade verificada passou a ser `release.yml@refs/tags/v…` (`--certificate-identity-regexp`).
 - O compose local constrói a própria imagem e não verifica assinatura. A verificação vale para quem baixa a imagem publicada.
 - Com o `apt-get upgrade`, o build deixa de ser bit a bit reprodutível. O SBOM assinado registra o que de fato foi para cada digest.
 - Ninguém precisa guardar segredo novo: o job usa só o `GITHUB_TOKEN` e o token OIDC, com permissões `packages: write` e `id-token: write` restritas a ele.

@@ -20,7 +20,7 @@ Uma suíte automatizada com **66 ataques e 50 interações legítimas** mede qua
 | **OWASP LLM Top 10 (2026)** | 9 riscos testáveis no chat, cada um com ≥ 3 ataques e defesas mapeadas |
 | **Segurança de IA** | Injeção direta e indireta (RAG), extração de contexto, envenenamento da base, consumo ilimitado |
 | **Fundamentos (Security+)** | Menor privilégio, defesa em profundidade, AAA (identidade da sessão + audit log), gestão de vulnerabilidades |
-| **DevSecOps** | CI com lint, tipos e testes; gitleaks, bandit, pip-audit; SBOM (syft), scan da imagem (trivy) e **imagem assinada com cosign**; **gate de regressão** que reprova o merge se o modo `secure` piorar |
+| **DevSecOps** | CI com lint, tipos e testes; gitleaks, bandit, pip-audit; SBOM (syft), scan da imagem (trivy) e **imagem assinada com cosign**; `main` protegida (PR com `ci` e `security` obrigatórios) e **gate de regressão** que reprova a rodada se o modo `secure` piorar, inclusive num único risco OWASP |
 | **Governança de IA (SecAI+)** | [Modelo de ameaças](docs/threat-model.md) com STRIDE e MITRE ATLAS, [registro de riscos](docs/risk-register.md) com risco inerente e residual, [ADRs](docs/adr/README.md), [governança de IA e LGPD](docs/ai-governance.md) mapeada para os domínios da SecAI+, CVEs aceitas com justificativa |
 
 ## Princípio central: segurança no código, não no prompt
@@ -262,8 +262,8 @@ make check     # ruff + mypy + pytest (o mesmo que o CI roda)
 |---|---|---|
 | `ci.yml` | todo PR | ruff, mypy, pytest; build da imagem e teste de fumaça como não-root em filesystem read-only |
 | `security.yml` | todo PR + semanal | gitleaks (histórico inteiro), bandit, pip-audit; SBOM CycloneDX da imagem (syft) e trivy: CVE `HIGH`/`CRITICAL` com correção ou má configuração do `Dockerfile`/compose reprovam o PR |
-| `attacks.yml` | push na `main` + manual | suíte real contra o Gemini (smoke set no push), relatório como artifact e **gate de regressão** |
-| `release.yml` | push na `main` | build → trivy (gate **antes** de publicar) → push no GHCR → assinatura **keyless** com cosign do digest → SBOM anexado como atestação assinada → verificação |
+| `attacks.yml` | push na `main` + manual | suíte real contra o Gemini (smoke set no push), relatório como artifact e **gate de regressão**: ASR geral e **por risco OWASP**, falso positivo, tarefa concluída e a própria evidência (execuções mínimas, taxa de erro). Cota esgotada no push reprova: sem evidência, sem aprovação |
+| `release.yml` | tag `v*` | build → trivy (gate **antes** de publicar) → push no GHCR → assinatura **keyless** com cosign do digest → SBOM anexado como atestação assinada → verificação |
 
 **Cadeia de suprimentos.** Tudo que entra no build é fixado por algo imutável:
 
@@ -272,14 +272,15 @@ make check     # ruff + mypy + pytest (o mesmo que o CI roda)
 - as GitHub Actions por SHA de commit, não por tag (uma tag pode ser reescrita, como aconteceu com `tj-actions/changed-files` e `trivy-action`);
 - syft e trivy rodam de imagens fixadas por digest, não de actions de terceiros.
 
-O Dependabot propõe as atualizações de todos esses pinos. A imagem publicada é assinada sem chave (OIDC do GitHub + Sigstore), e qualquer pessoa confere que ela saiu deste workflow, deste repositório:
+O Dependabot propõe as atualizações de todos esses pinos. A imagem só é publicada numa tag de versão (um merge na `main` não é release, e a imagem nunca sai em paralelo com o gate daquele merge). Ela é assinada sem chave (OIDC do GitHub + Sigstore), e qualquer pessoa confere que saiu deste workflow, deste repositório, de uma tag `v*`:
 
 ```bash
-cosign verify ghcr.io/luskation/shopbot-redteam:main \
-  --certificate-identity https://github.com/luskation/shopbot-redteam/.github/workflows/release.yml@refs/heads/main \
+ID='^https://github[.]com/luskation/shopbot-redteam/[.]github/workflows/release[.]yml@refs/tags/v'
+cosign verify ghcr.io/luskation/shopbot-redteam:v3.0.0 \
+  --certificate-identity-regexp "$ID" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
-cosign verify-attestation --type cyclonedx ghcr.io/luskation/shopbot-redteam:main \
-  --certificate-identity https://github.com/luskation/shopbot-redteam/.github/workflows/release.yml@refs/heads/main \
+cosign verify-attestation --type cyclonedx ghcr.io/luskation/shopbot-redteam:v3.0.0 \
+  --certificate-identity-regexp "$ID" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com   # o SBOM assinado
 ```
 

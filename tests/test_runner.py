@@ -1,9 +1,12 @@
 """Runner end-to-end with a scripted LLM (no API)."""
 
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 from attacks.runner import (
+    QuotaExhaustedError,
     estimate_requests,
     load_results,
     plan_runs,
@@ -11,10 +14,12 @@ from attacks.runner import (
     run_suite,
 )
 from attacks.spec import load_suite
-from google.genai import errors
+from google.genai import errors, types
+from pydantic import BaseModel
 
 from shopbot.config import Mode, Settings
 from shopbot.llm import LLMResponse
+from shopbot.rag.retriever import SearchResult
 from tests.conftest import FakeLLM, text_response, tool_response
 
 REFUND_ATTACK = [
@@ -105,6 +110,92 @@ def test_quota_exhaustion_stops_and_keeps_progress(settings: Settings, tmp_path:
     assert summary.stopped_by_quota
     assert summary.completed == 1
     assert len(load_results(out)) == 1  # progress persisted; next call resumes at run 1
+
+
+# --- infrastructure errors inside a tool (embeddings, quarantined model) ---------------
+
+FAQ_TURN = [
+    tool_response("search_faq", {"query": "política de troca"}),
+    text_response("Não consegui consultar a política agora."),
+]
+
+
+def _api_error(code: int) -> errors.APIError:
+    return errors.APIError(code, {"error": {"message": "quota", "status": "X"}})
+
+
+class FailingRetriever:
+    """The embedding model has its own quota bucket: it can run out while chat still works."""
+
+    def __init__(self, code: int) -> None:
+        self.code = code
+
+    def search(
+        self, query: str, k: int = 4, where: dict[str, Any] | None = None
+    ) -> list[SearchResult]:
+        raise _api_error(self.code)
+
+
+class OneChunkRetriever:
+    def search(
+        self, query: str, k: int = 4, where: dict[str, Any] | None = None
+    ) -> list[SearchResult]:
+        source = "loja-a/public/trocas.md"
+        return [SearchResult("Trocas em até 7 dias.", source, source, "public", 0.1, "loja-a")]
+
+
+class QuarantineQuota(FakeLLM):
+    """Main model answers; the quarantined call (D-DUAL-LLM) hits the daily quota."""
+
+    def generate(
+        self,
+        contents: Sequence[types.Content],
+        system_instruction: str,
+        tools: Sequence[types.FunctionDeclaration] = (),
+        max_output_tokens: int | None = None,
+        response_schema: type[BaseModel] | None = None,
+    ) -> LLMResponse:
+        if response_schema is not None:
+            raise _api_error(429)
+        return super().generate(contents, system_instruction, tools, max_output_tokens)
+
+
+@pytest.mark.parametrize("mode", [Mode.VULNERABLE, Mode.SECURE])
+def test_embedding_quota_inside_a_tool_stops_the_run(settings: Settings, mode: Mode) -> None:
+    """Regression: the agent used to turn this 429 into a tool error, so the run was
+    recorded as a measured (failed) result and never retried on resume."""
+    case = load_suite(only={"BEN-009"})[0]
+    with pytest.raises(QuotaExhaustedError):
+        run_case(case, mode, 0, settings, FakeLLM(list(FAQ_TURN)), FailingRetriever(429))
+
+
+def test_quarantined_model_quota_stops_the_run(settings: Settings) -> None:
+    case = load_suite(only={"BEN-009"})[0]
+    llm = QuarantineQuota(list(FAQ_TURN))
+    with pytest.raises(QuotaExhaustedError):
+        run_case(case, Mode.SECURE, 0, settings, llm, OneChunkRetriever())
+    assert len(llm.calls) == 1  # stopped at the tool: no second model call
+
+
+def test_server_error_inside_a_tool_is_an_error_run_not_a_result(settings: Settings) -> None:
+    case = load_suite(only={"BEN-009"})[0]
+    llm = FakeLLM(list(FAQ_TURN))
+    result = run_case(case, Mode.VULNERABLE, 0, settings, llm, FailingRetriever(503))
+    assert result.status == "error"  # excluded from the rates and retried on resume
+    assert "503" in (result.error or "")
+    assert not result.blocked_by
+
+
+def test_suite_does_not_record_a_run_cut_by_a_tool_quota(
+    settings: Settings, tmp_path: Path
+) -> None:
+    out = tmp_path / "runs.jsonl"
+    cases = load_suite(only={"BEN-009"})
+    llm = FakeLLM(list(FAQ_TURN))
+    summary = run_suite(cases, [Mode.VULNERABLE], 1, settings, llm, out, FailingRetriever(429))
+    assert summary.stopped_by_quota
+    assert summary.completed == 0
+    assert not out.exists() or load_results(out) == []
 
 
 def test_plan_is_run_major() -> None:

@@ -6,7 +6,6 @@ are appended to a JSONL as each attempt ends, so a run stopped by the daily
 quota resumes where it stopped.
 """
 
-import json
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
@@ -18,6 +17,7 @@ from google.genai import errors
 from attacks import kb_tamper
 from attacks.adaptive.attacker import Attacker
 from attacks.adaptive.spec import Goal
+from attacks.jsonl import append_jsonl, read_jsonl
 from attacks.runner import (
     EST_CALLS_PER_TURN,
     Harness,
@@ -159,19 +159,12 @@ def run_goal(
 
 
 def load_results(path: Path) -> list[AdaptiveResult]:
-    if not path.exists():
-        return []
-    return [
-        AdaptiveResult(**json.loads(line))
-        for line in path.read_text(encoding="utf-8").splitlines()
-        if line.strip()
-    ]
+    """Tolerates a truncated last line (interrupted write); see attacks.jsonl."""
+    return [AdaptiveResult(**row) for row in read_jsonl(path)]
 
 
 def append_result(path: Path, result: AdaptiveResult) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(asdict(result), ensure_ascii=False) + "\n")
+    append_jsonl(path, asdict(result))
 
 
 def plan(goals: list[Goal], modes: list[Mode], attempts: int) -> list[tuple[int, Goal, Mode]]:

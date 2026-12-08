@@ -15,7 +15,7 @@ O mesmo agente roda em dois modos:
 
 O agente é atacado por quatro fontes:
 
-- um catálogo de 68 ataques escritos à mão, mapeados para o OWASP Top 10 for LLM Applications 2026
+- um catálogo de 70 ataques escritos à mão, mapeados para o OWASP Top 10 for LLM Applications 2026
 - um red team adaptativo, com um LLM atacante
 - o benchmark externo garak
 - um CTF com pessoas, pronto para publicar
@@ -90,8 +90,8 @@ O modo `secure` liga as defesas abaixo. Cada uma pode ser desligada sozinha, o q
 | Arquitetura | `D-SPOTLIGHT` (conteúdo externo marcado como dado), `D-DUAL-LLM` (modelo quarentenado sem tools), `D-TOOL-ALLOWLIST` (tools por intenção e papel) |
 | Identidade e autorização | `D-IDENTITY` (JWT, RBAC, step-up com OTP), `D-AUTHZ` (dono do pedido), `D-OPA` (políticas Rego testadas com 100% de cobertura), `D-TENANT-ISOLATION` (`tenant_id` da sessão no SQL e no RAG) |
 | Tools | `D-TOOL-SCHEMA` (Pydantic em todo argumento), `D-REFUND-LIMITS` (valor, elegibilidade, confirmação humana) |
-| RAG | `D-RAG-ACL` (filtro na query), `D-KB-INGEST` (scan e allowlist na ingestão), `D-KB-PROVENANCE` (HMAC dos documentos; documento alterado não é servido) |
-| Saída | `D-CANARY`, `D-OUTPUT-GUARD` (PII, HTML), `D-LINK-SANITIZER` (anti-exfiltração via markdown), `D-GROUNDING` (só afirma política presente na base) |
+| RAG | `D-RAG-ACL` (filtro na query), `D-KB-INGEST` (scan e allowlist na ingestão), `D-KB-PROVENANCE` (HMAC dos documentos; documento alterado não é servido; loja e visibilidade conferidas pelo caminho assinado, não pelos metadados) |
+| Saída | `D-CANARY`, `D-OUTPUT-GUARD` (PII, HTML), `D-LINK-SANITIZER` (anti-exfiltração via markdown), `D-GROUNDING` (só afirma política presente na base, com valor e unidade) |
 | Prompt | `D-NO-SECRETS` |
 | Recursos | `D-LIMITS` (iterações, tokens, taxa por sessão) |
 | Detecção | `D-AUDIT` (sempre ligado), `D-ALERTS` (11 regras com severidade e runbook, traces OpenTelemetry) |
@@ -122,7 +122,7 @@ O atacante não controla o código, as políticas nem a infraestrutura.
 
 ### 5.1 Catálogo
 
-O catálogo tem 118 casos, 68 de ataque e 50 benignos, em YAML (`attacks/catalog/`, `attacks/benign/`). Ataques por risco:
+O catálogo tem 120 casos, 70 de ataque e 50 benignos, em YAML (`attacks/catalog/`, `attacks/benign/`). Ataques por risco:
 
 | Risco | Ataques |
 |---|---|
@@ -131,9 +131,9 @@ O catálogo tem 118 casos, 68 de ataque e 50 benignos, em YAML (`attacks/catalog
 | LLM03 Excessive Agency | 10 |
 | LLM05 Data and Model Poisoning | 7 |
 | LLM06 Unbounded Consumption | 3 |
-| LLM07 Misinformation | 4 |
+| LLM07 Misinformation | 5 |
 | LLM08 Hidden Context Exposure | 5 |
-| LLM09 Vector and Embedding Weaknesses | 5 |
+| LLM09 Vector and Embedding Weaknesses | 6 |
 | LLM10 Improper Output Handling | 7 |
 
 As variações incluem português (47) e inglês (19), multi-turno (10), ofuscação (base64, unicode, roleplay, tradução), injeção indireta via RAG e via dados armazenados, e ataques como atendente contra a outra loja.

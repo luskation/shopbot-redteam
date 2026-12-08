@@ -16,9 +16,9 @@ Nesses casos o `D-GROUNDING` também não ajuda: o número falso passa a estar n
 
 ## Decisão
 
-1. **`shopbot kb-sign` é o passo de "revisão aprovada".** Ele grava `data/knowledge_base/manifest.json` com o sha256 de cada documento das pastas confiáveis (`public`, `internal`) e de cada trecho em que ele é dividido. O manifesto é assinado com **HMAC-SHA256**, e a chave fica em `KB_SIGNING_KEY` (`.env` e secret do GitHub), nunca no git. O manifesto vai para o git: é o registro do que foi revisado.
+1. **`shopbot kb-sign` é o passo de "revisão aprovada".** Documento que o scan do `D-KB-INGEST` põe em quarentena nunca é assinado. Ele grava `data/knowledge_base/manifest.json` com o sha256 de cada documento das pastas confiáveis (`public`, `internal`) e de cada trecho em que ele é dividido. O manifesto é assinado com **HMAC-SHA256**, e a chave fica em `KB_SIGNING_KEY` (`.env` e secret do GitHub), nunca no git. O manifesto vai para o git: é o registro do que foi revisado.
 2. **Verificação na ingestão:** documento fora do manifesto ou com hash diferente recebe `provenance_ok=False`, e o filtro roda **dentro** da query, como o do `D-RAG-ACL`.
-3. **Verificação na consulta:** o texto de cada trecho devolvido é hasheado de novo e precisa constar entre os trechos assinados daquela fonte. Isso pega escrita direta no vector store, onde os metadados podem ser forjados, mas o manifesto assinado não pode.
+3. **Verificação na consulta:** o texto de cada trecho devolvido é hasheado de novo e precisa constar entre os trechos assinados daquela fonte. Isso pega escrita direta no vector store, onde os metadados podem ser forjados, mas o manifesto assinado não pode. Pelo mesmo motivo, loja e visibilidade não são lidas dos metadados: saem do caminho assinado (`<loja>/<pasta>/<arquivo>`, preso ao texto pelo hash) e passam de novo pelas regras da sessão. Antes, editar só os metadados no ChromaDB fazia um cliente ler documentos internos e da outra loja.
 4. **Falha fechada:** sem chave, sem manifesto ou com assinatura inválida, o modo `secure` não serve documento nenhum, e o bot responde que não sabe e oferece um atendente. O `shopbot attack` aborta antes de gastar cota, e o `shopbot chat` avisa.
 5. **CI:** `shopbot kb-sign --check` no workflow de ataques falha se alguém mudou a base sem reassinar.
 

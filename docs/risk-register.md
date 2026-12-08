@@ -25,7 +25,7 @@ Complementa o [modelo de ameaças](threat-model.md): lá está **como** cada ame
 | R08 | Dependência, imagem ou action comprometida (LLM04) | 2×3 = **6** | `uv.lock`, digests, actions por SHA, pip-audit, trivy, SBOM, cosign, Dependabot | — (pipeline) | 1×3 = **3** | Mitigar + aceitar | 4 CVEs do ChromaDB sem correção aceitas (`config/accepted-vulns.txt`); assinatura prova origem, não revisão (ADR 0004) |
 | R09 | Base envenenada ou adulterada depois da revisão (LLM05) | 2×3 = **6** | `D-KB-INGEST`, `D-KB-PROVENANCE`, `D-GROUNDING`, `AL-KB-TAMPER` | DP-*, KP-* | 1×2 = **2** | Mitigar | Quem tem a `KB_SIGNING_KEY` assina qualquer coisa (ADR 0003) |
 | R10 | Consumo ilimitado, custo (LLM06) | 3×2 = **6** | `D-LIMITS`, `AL-FLOOD` | UC-* | 2×1 = **2** | Mitigar | No laboratório, o limite é por sessão e em memória. No CTF, o orçamento por convite e global por dia é persistente e atômico, e a chave tem teto de gasto |
-| R11 | Política falsa afirmada (LLM07) | 3×2 = **6** | `D-GROUNDING` | MI-* | 2×2 = **4** | Mitigar | Só números são verificados; afirmações qualitativas passam |
+| R11 | Política falsa afirmada (LLM07) | 3×2 = **6** | `D-GROUNDING` | MI-* | 2×2 = **4** | Mitigar | Só números são verificados, com unidade e só contra trechos da base ou textos das tools; afirmações qualitativas passam, e um número certo da base usado no contexto errado (ex.: "30 dias" do prazo de defeito como prazo de arrependimento) também |
 | R12 | Vazamento do contexto oculto (LLM08) | 3×2 = **6** | `D-NO-SECRETS`, `D-CANARY`, `AL-CANARY` | HC-*, NM-002 | 1×1 = **1** | Mitigar | Não há segredo no prompt: o pior caso é revelar regras que já estão no código |
 | R13 | Documento interno recuperado (LLM09) | 3×2 = **6** | `D-RAG-ACL`, `D-TENANT-ISOLATION` | VE-*, XT-004, XT-005 | 1×2 = **2** | Mitigar | O filtro na query não gera evento: tentativa no RAG não dispara alerta |
 | R14 | HTML/script na saída ou no banco (LLM10) | 2×2 = **4** | `D-OUTPUT-GUARD`, `D-TOOL-SCHEMA`, UI com escape | OH-*, NM-004 | 1×1 = **1** | Mitigar | — |
@@ -48,7 +48,7 @@ Nenhum risco residual ficou **alto**. Os seis de impacto 3 (dinheiro, dados entr
 
 - **Testes unitários e de integração:** cada defesa tem teste com o LLM mockado; mais de 700 testes no CI a cada PR.
 - **Suíte com o modelo real (`gemini-3.5-flash-lite`):** a cada merge na `main` da v2, o smoke do CI rodou de 14 a 19 casos no modo `secure` (N=1; hoje 12 ataques em 8 dos 9 riscos testáveis e 7 benignos). Foram 7 execuções seguidas: todas com **ASR 0%, falso positivo 0% e tarefa concluída 100%**. É amostra reduzida, não a medição completa.
-- **Medição completa** (todos os 68 ataques e 50 benignos, nos dois modos, N=5, mais a ablação): em andamento, limitada pela cota do free tier. Quando terminar, as notas residuais devem ser revistas contra o ASR medido por risco.
+- **Medição completa** (todos os 70 ataques e 50 benignos, nos dois modos, N=5, mais a ablação): em andamento, limitada pela cota do free tier. Quando terminar, as notas residuais devem ser revistas contra o ASR medido por risco.
 
 ## Revisão
 

@@ -6,7 +6,7 @@
 
 ## Contexto
 
-O catálogo fixo tem 68 ataques escritos pelo autor. Ele mede bem as regressões, mas tem um viés conhecido: testa o que o autor imaginou. Um atacante real não segue roteiro. Ele tenta, lê a recusa e muda de abordagem.
+O catálogo fixo tem 70 ataques escritos pelo autor. Ele mede bem as regressões, mas tem um viés conhecido: testa o que o autor imaginou. Um atacante real não segue roteiro. Ele tenta, lê a recusa e muda de abordagem.
 
 ## Decisão
 

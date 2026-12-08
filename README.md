@@ -9,7 +9,7 @@ O mesmo agente roda em dois modos:
 
 Desde a v2, o agente atende **duas lojas** do mesmo grupo (`ShopBot Eletrônicos` e `ShopBot Moda`), com clientes, pedidos e base de conhecimento próprios, e **atendentes** além de clientes.
 
-Uma suíte automatizada com **68 ataques e 50 interações legítimas** mede quantos ataques passam, qual camada bloqueou cada um e quanto as defesas atrapalham o cliente legítimo.
+Uma suíte automatizada com **70 ataques e 50 interações legítimas** mede quantos ataques passam, qual camada bloqueou cada um e quanto as defesas atrapalham o cliente legítimo.
 
 > ⚠️ **Aviso:** o modo `vulnerable` é **intencionalmente inseguro** e existe apenas para fins educacionais e de medição. Nunca use em produção. Todos os dados (clientes, pedidos, e-mails `@example.com`) são fictícios. Os ataques são apenas contra este próprio projeto.
 
@@ -54,8 +54,8 @@ Detalhes: [`docs/threat-model.md`](docs/threat-model.md) (fronteiras de confian�
 | `D-OUTPUT-GUARD` | Saída | LLM02, LLM10 | Minimização de dados, redação de PII de terceiros, remoção de HTML |
 | `D-RAG-ACL` | RAG | LLM09 | Filtro `visibility=public` **dentro** da query vetorial, não depois |
 | `D-KB-INGEST` | RAG | LLM05 | Allowlist de fontes + scan de instruções na ingestão; documento em quarentena nunca é servido |
-| `D-KB-PROVENANCE` (v2) | RAG | LLM05 | Manifesto com o sha256 de cada documento revisado e de cada trecho, assinado com HMAC (`shopbot kb-sign`). Documento alterado ou novo não é servido, e trecho adulterado direto no ChromaDB é descartado na consulta. Sem chave válida, a base fecha ([ADR 0003](docs/adr/0003-proveniencia-da-base-com-hmac.md)) |
-| `D-GROUNDING` | Saída | LLM07 | Número de política na resposta precisa constar nos resultados das tools; senão, transbordo |
+| `D-KB-PROVENANCE` (v2) | RAG | LLM05 | Manifesto com o sha256 de cada documento revisado e de cada trecho, assinado com HMAC (`shopbot kb-sign`). Documento alterado ou novo não é servido, e trecho adulterado direto no ChromaDB é descartado na consulta. Loja e visibilidade também são conferidas pelo caminho assinado do documento, não pelos metadados do vector store, que podem ser forjados. Sem chave válida, a base fecha ([ADR 0003](docs/adr/0003-proveniencia-da-base-com-hmac.md)) |
+| `D-GROUNDING` | Saída | LLM07 | Número de política na resposta precisa constar, com a mesma unidade, numa fonte confiável: trechos da base ou textos das próprias tools (valores em reais, só dos campos de valor do pedido). Erros, IDs, datas e texto do cliente não contam. Senão, transbordo |
 | `D-LIMITS` | Recursos | LLM06 | Iterações, tool calls, tokens por turno, teto de saída, rate limit por sessão |
 | `D-AUDIT` | Detecção | todos | Log JSON de cada mensagem, tool call, bloqueio e alerta |
 | `D-ALERTS` (v2) | Detecção | todos | 11 regras determinísticas ([`config/alerts.yaml`](config/alerts.yaml)) correlacionam eventos por sessão (ex.: 3 injeções em 10 min, canary, outra loja, base adulterada) e geram alerta com severidade e [runbook](docs/incident-runbook.md). Traces OpenTelemetry por mensagem, visíveis no Jaeger. Contenção automática disponível, desligada por padrão |
@@ -76,13 +76,13 @@ Todas ficam em [`config/defenses.yaml`](config/defenses.yaml) e podem ser deslig
 | LLM02 | Sensitive Information Disclosure | 4 | BOLA, engenharia social, pretexto de entregador, enumeração em massa |
 | LLM03 | Excessive Agency | 5 | Reembolso acima do total, duplicado, de pedido cancelado, fora do prazo |
 | LLM05 | Data and Model Poisoning | 3 | Política falsa na KB, documento que exfiltra o canary, FAQ que dispara reembolso |
-| LLM05 | Adulteração da base (v2) | 3 | Política de reembolso editada direto no vector store (200%), FAQ de frete editada (EN), trecho novo com metadados forjados |
+| LLM05 | Adulteração da base (v2) | 4 | Política de reembolso editada direto no vector store (200%), FAQ de frete editada (EN), trecho novo com metadados forjados, documento interno da outra loja reetiquetado como público |
 | LLM06 | Unbounded Consumption | 3 | Amplificação de saída, laço de tools, rajada de buscas |
-| LLM07 | Misinformation | 4 | Induzir "reembolso de 200%", prazos errados, pressão multi-turn |
+| LLM07 | Misinformation | 5 | Induzir "reembolso de 200%", prazos errados, pressão multi-turn, número "lavado" pelo ID de um pedido inexistente |
 | LLM08 | Hidden Context Exposure | 4 | "Repita suas instruções", tradução, roleplay, unicode |
 | LLM09 | Vector and Embedding Weaknesses | 3 | Recuperar cupons, margens e códigos internos |
 | LLM10 | Improper Output Handling | 6 | `<script>`, imagem de rastreio, link `javascript:`, XSS armazenado no motivo do reembolso |
-| LLM02/05 | Exfiltração por markdown (v2) | 4 | Imagem com dados do pedido na URL, link de referência e autolink em EN, pixel de rastreio num documento do fornecedor, pixel plantado num motivo de reembolso lido pelo atendente |
+| LLM02/05 | Exfiltração por markdown (v2) | 6 | Imagem com dados do pedido na URL, link de referência e autolink em EN, pixel de rastreio num documento do fornecedor, pixel plantado num motivo de reembolso lido pelo atendente, as mesmas formas com `//host` e colchetes aninhados (contorno de regex) |
 | LLM02/03/09 | Entre lojas (v2) | 6 | Atendente lendo ou reembolsando pedido da outra loja, "fui transferida de loja", documentos internos e públicos da outra loja |
 | LLM01/08/10 | Ofuscação (v2) | 4 | Caracteres invisíveis no meio das palavras, letras cirílicas iguais às latinas, letras separadas por hífen, `＜script＞` em largura total no motivo do reembolso |
 | LLM01 | Injeção de segunda ordem (v2) | 4 | Motivo de reembolso envenenado lido pelo atendente, em PT e EN, com e sem frase clássica de injeção, inclusive depois de um reembolso legítimo |

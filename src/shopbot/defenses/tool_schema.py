@@ -32,6 +32,10 @@ ORDER_ID = r"^P\d{3,6}$"
 MAX_REFUND_BRL = Decimal("100000")
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _MARKUP = re.compile(r"[<>]|javascript\s*:|data\s*:\s*text/html", re.IGNORECASE)
+# Markdown image / link / reference syntax: `![`, `](`, `][`, `]:`. A stored reason is
+# shown later to an agent, so it must not be able to carry a tracking pixel or a link
+# (review M-16; D-LINK-SANITIZER still filters the reply, this stops it at the source).
+_MD_LINK = re.compile(r"!\[|\]\s*[(\[:]")
 
 
 class _Args(BaseModel):
@@ -52,6 +56,8 @@ def _plain_text(value: str) -> str:
     _no_control(value)
     if _MARKUP.search(value):
         raise ValueError("must be plain text (no HTML, angle brackets or script URLs)")
+    if _MD_LINK.search(value):
+        raise ValueError("must be plain text (no markdown images or links)")
     return value
 
 

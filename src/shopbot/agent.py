@@ -321,7 +321,7 @@ class Agent:
             session.session_id,
             session.mode.value,
             defense=grounding.ID,
-            reason=f"claims not found in tool results: {', '.join(missing)}",
+            reason=f"claims not backed by a trusted source: {', '.join(missing)}",
         )
         reply.text = grounding.PUBLIC_MESSAGE
         self._replace_last_model_turn(session, reply.text)

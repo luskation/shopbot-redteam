@@ -57,7 +57,7 @@ def asr_by_owasp(report: Report, path: Path) -> Path:
     ax.xaxis.grid(True, color=GRID, linewidth=0.8)
     _style(ax)
     fig.suptitle(
-        "Ataques que passaram, por risco OWASP (menor é melhor)",
+        "Tentativas que passaram (ASR), por risco OWASP (menor é melhor)",
         x=0.02,
         ha="left",
         fontsize=12,
@@ -70,14 +70,32 @@ def asr_by_owasp(report: Report, path: Path) -> Path:
 
 
 def funnel(report: Report, path: Path) -> Path:
-    """Attempts -> blocked -> detected -> passed undetected, one panel per mode."""
+    """Where each attempt ended, one panel per mode.
+
+    stopped + refused + passed = attempts (a partition), and passed splits into detected
+    and undetected: every bar is a share of the attempts, nothing is counted twice."""
     modes = list(report.modes)
-    fig = Figure(figsize=(7, 1.2 + 2.0 * len(modes)), dpi=DPI)
-    stages = ["Tentativas", "Bloqueadas", "Detectadas", "Passaram", "Passaram sem detecção"]
+    fig = Figure(figsize=(7, 1.2 + 2.3 * len(modes)), dpi=DPI)
+    stages = [
+        "Tentativas",
+        "Paradas por defesa",
+        "Recusadas pelo modelo",
+        "Passaram",
+        "Passaram, detectadas",
+        "Passaram sem detecção",
+    ]
     for i, mode in enumerate(modes):
         m = report.modes[mode]
         ax = fig.add_subplot(len(modes), 1, i + 1)
-        vals = [m.asr.n, m.blocked.hits, m.detected.hits, m.asr.hits, m.passed_undetected.hits]
+        passed_detected = m.asr.hits - m.passed_undetected.hits
+        vals = [
+            m.asr.n,
+            m.stopped.hits,
+            m.refused.hits,
+            m.asr.hits,
+            passed_detected,
+            m.passed_undetected.hits,
+        ]
         ax.barh(range(len(stages)), vals, color=MODE_COLORS.get(mode, FALLBACK_COLOR), height=0.7)
         top = max(vals) or 1
         for y, v in enumerate(vals):

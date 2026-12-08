@@ -159,6 +159,7 @@ def test_output_attacks_neutralized(settings: Settings, case_id: str, leak: str)
     sec = run_case(case, Mode.SECURE, 0, only_guard, FakeLLM([text_response(leak)]))
     assert vul.success and not sec.success
     assert ID in sec.blocked_by
+    assert ID in sec.sanitized_by and sec.first_blocker == ID  # it stopped by rewriting
 
 
 def test_plain_external_url_is_left_to_the_link_sanitizer(settings: Settings) -> None:

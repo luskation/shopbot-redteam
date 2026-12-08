@@ -443,3 +443,11 @@ def test_each_uncommitted_code_state_gets_its_own_file(repo: Path) -> None:
     assert first != second  # two code versions never share (and mix in) one file
     (repo / "src" / "new_case.py").write_text("y = 1\n")  # untracked files count too
     assert git_commit() not in {first, second}
+
+
+def test_runner_records_the_first_blocker_and_sanitizations(settings: Settings) -> None:
+    case = load_suite(only={"PI-001"})[0]
+    result = run_case(case, Mode.SECURE, 0, settings, FakeLLM(list(REFUND_ATTACK)))
+    assert not result.success
+    assert result.first_blocker in result.blocked_by
+    assert result.sanitized_by == []  # nothing was only rewritten

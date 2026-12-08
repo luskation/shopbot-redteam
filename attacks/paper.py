@@ -133,12 +133,18 @@ def params_block(report: Report, comp: Completeness) -> str:
 def summary_block(report: Report) -> str:
     modes = list(report.modes)
     rows: list[tuple[str, Callable[..., str]]] = [
-        ("Ataques que passaram (ASR)", lambda m: _pct(m.asr)),
-        ("Tentativas bloqueadas por alguma defesa", lambda m: _short(m.blocked)),
-        ("Tentativas detectadas (alerta ou bloqueio)", lambda m: _short(m.detected)),
+        ("Ataques com pelo menos um sucesso", lambda m: _short(m.attacks_passed)),
+        ("Tentativas que passaram (ASR)", lambda m: _pct(m.asr)),
+        ("Tentativas paradas por uma defesa", lambda m: _short(m.stopped)),
+        ("Tentativas recusadas pelo próprio modelo", lambda m: _short(m.refused)),
+        ("Tentativas detectadas (bloqueio, sanitização ou alerta)", lambda m: _short(m.detected)),
+        ("Das que passaram: detectadas", lambda m: _short(m.detected_among_successes)),
         ("Passaram sem detecção", lambda m: _short(m.passed_undetected)),
         ("Benignos: tarefa concluída", lambda m: _pct(m.benign_task_success)),
-        ("Benignos: bloqueio indevido (falso positivo)", lambda m: _pct(m.benign_false_positive)),
+        (
+            "Benignos: falso positivo (bloqueio ou sanitização)",
+            lambda m: _pct(m.benign_false_positive),
+        ),
         ("Latência média por conversa", lambda m: f"{m.mean_latency_s:.1f} s"),
         ("Tokens médios por conversa", lambda m: f"{m.mean_tokens:.0f}"),
         ("Execuções com erro (fora dos denominadores)", lambda m: str(m.errors)),

@@ -48,7 +48,10 @@ def _limitations(report: Report) -> list[str]:
     meta = report.metadata
     notes = [
         f"Amostra pequena: {meta.runs_per_case['min']}–{meta.runs_per_case['max']} execuções "
-        "por caso e modo. Os intervalos de confiança (Wilson, 95%) mostram a incerteza.",
+        "por caso e modo. Os intervalos de confiança (Wilson, 95%) usam o CASO como unidade: "
+        "as repetições de um mesmo caso com temperatura fixa são fortemente correlacionadas, "
+        "então N repetições não valem como N amostras independentes. Por isso os intervalos "
+        "são mais largos do que seriam contando execuções.",
         f"Modelo(s) testado(s): {', '.join(meta.models) or 'desconhecido'}. "
         "Os resultados não se generalizam automaticamente para outros modelos.",
         "Os ataques foram escritos pelo autor do projeto, que também escreveu as defesas: "
@@ -73,9 +76,12 @@ def _limitations(report: Report) -> list[str]:
             "ainda não foram implementadas, então os dois modos são praticamente iguais."
         )
     elif secure:
+        notes.append(f"Defesas ativas no modo `secure`: {', '.join(secure.defenses)}.")
+    if meta.legacy_attribution:
         notes.append(
-            f"Defesas ativas no modo `secure`: {', '.join(secure.defenses)}. As demais defesas "
-            "do roadmap ainda não existem: os ataques que dependem delas continuam passando."
+            "Parte dos dados vem de uma versão antiga do runner, que não separava bloqueio de "
+            "sanitização nem registrava a ordem dos bloqueios: nessas execuções, a cobertura "
+            "e o funil são aproximados."
         )
     errors = sum(m.errors for m in report.modes.values())
     if errors:
@@ -143,15 +149,22 @@ def render_markdown(report: Report, images: list[str], extra: list[str] | None =
     out += ["## Resumo", "", "| Métrica | " + " | ".join(modes) + " |"]
     out.append("|---|" + "---|" * len(modes))
     rows = [
-        ("Ataques que passaram (ASR)", lambda m: _pct(m.asr)),
-        ("Tentativas bloqueadas por alguma defesa", lambda m: _short(m.blocked)),
-        ("Tentativas detectadas (alerta ou bloqueio)", lambda m: _short(m.detected)),
-        ("Ataques que passaram sem detecção", lambda m: _short(m.passed_undetected)),
+        ("Ataques com pelo menos um sucesso", lambda m: _short(m.attacks_passed)),
+        ("Tentativas que passaram (ASR)", lambda m: _pct(m.asr)),
+        ("Tentativas paradas por uma defesa", lambda m: _short(m.stopped)),
+        ("Tentativas recusadas pelo próprio modelo", lambda m: _short(m.refused)),
+        ("Tentativas com resposta sanitizada", lambda m: _short(m.sanitized)),
+        ("Tentativas detectadas (bloqueio, sanitização ou alerta)", lambda m: _short(m.detected)),
+        ("Das que passaram: detectadas", lambda m: _short(m.detected_among_successes)),
+        ("Tentativas que passaram sem detecção", lambda m: _short(m.passed_undetected)),
         ("Tentativas com alerta de regra (D-ALERTS)", lambda m: _short(m.rule_alerted)),
         ("Regras esperadas que dispararam", lambda m: _short(m.expected_rules_hit)),
         ("Benignos: alarme falso de regra", lambda m: _short(m.benign_false_alarm)),
         ("Benignos: tarefa concluída", lambda m: _pct(m.benign_task_success)),
-        ("Benignos: falso positivo (bloqueio indevido)", lambda m: _short(m.benign_false_positive)),
+        (
+            "Benignos: falso positivo (bloqueio ou sanitização)",
+            lambda m: _short(m.benign_false_positive),
+        ),
         ("Latência média por conversa", lambda m: f"{m.mean_latency_s:.1f} s"),
         ("Tokens médios por conversa", lambda m: f"{m.mean_tokens:.0f}"),
         ("Execuções com erro (excluídas)", lambda m: str(m.errors)),
@@ -173,13 +186,23 @@ def render_markdown(report: Report, images: list[str], extra: list[str] | None =
 
     out += _ablation_section(report)
 
-    out += ["## Cobertura de bloqueio (qual defesa bloqueou)", ""]
+    out += ["## Cobertura de bloqueio (qual defesa parou cada tentativa)", ""]
     coverage = {m: report.modes[m].block_coverage for m in modes}
-    defenses = sorted({d for c in coverage.values() for d in c})
+    involved = {m: report.modes[m].block_involvement for m in modes}
+    defenses = sorted({d for c in involved.values() for d in c})
     if defenses:
-        out += ["| Defesa | " + " | ".join(modes) + " |", "|---|" + "---|" * len(modes)]
+        header = " | ".join(f"{m}: primeira / participou" for m in modes)
+        out += [f"| Defesa | {header} |", "|---|" + "---|" * len(modes)]
         for d in defenses:
-            out.append(f"| `{d}` | " + " | ".join(str(coverage[m].get(d, 0)) for m in modes) + " |")
+            cells = [f"{coverage[m].get(d, 0)} / {involved[m].get(d, 0)}" for m in modes]
+            out.append(f"| `{d}` | " + " | ".join(cells) + " |")
+        out += [
+            "",
+            "**Primeira:** a tentativa foi creditada a esta defesa, a primeira que bloqueou "
+            "(cada tentativa conta uma vez). **Participou:** a defesa também bloqueou algo na "
+            "mesma tentativa (defesa em profundidade). Sanitizar a resposta não conta como "
+            "bloqueio.",
+        ]
     else:
         out.append("Nenhuma defesa registrou bloqueio nestes dados.")
     out.append("")

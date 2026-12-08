@@ -26,6 +26,7 @@ from shopbot.ui.view import (
     list_users,
     load_alerts,
     output_flags,
+    panel_line,
 )
 
 KB_MISSING = (
@@ -162,10 +163,9 @@ with panel_col:
                 if not rows and not turn["flags"]:
                     st.caption("Nenhuma tool chamada, nenhum bloqueio.")
                 for row in rows:
-                    title = escape_markdown(row.title)
-                    st.markdown(f"{row.icon} **{title}**  \n`{row.detail[:300]}`")
+                    st.markdown(panel_line(row))
                 for flag in turn["flags"]:
-                    st.warning(flag, icon="👁️")
+                    st.warning(escape_markdown(flag), icon="👁️")  # flags quote the reply's URLs
     with alert_tab:
         recent = load_alerts(settings.audit_log_path)
         if not recent:

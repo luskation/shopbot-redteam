@@ -14,7 +14,9 @@ from typing import Any
 
 from shopbot.db import connect
 
-_MD_SPECIAL = re.compile(r"([\\`*_{}\[\]()#+\-.!|>~<])")
+# CommonMark punctuation plus Streamlit's extensions: `$` (LaTeX) and `:` (emoji
+# shortcodes and `:color[...]`).
+_MD_SPECIAL = re.compile(r"([\\`*_{}\[\]()#+\-.!|>~<$:])")
 _HTML = re.compile(
     r"<\s*(script|img|iframe|svg|object|embed|form|a\s)|\bon\w+\s*=|javascript:", re.IGNORECASE
 )
@@ -24,6 +26,15 @@ _URL = re.compile(r"https?://[^\s)\]>\"']+", re.IGNORECASE)
 def escape_markdown(text: str) -> str:
     """Render as literal text: no links, images, HTML or formatting."""
     return _MD_SPECIAL.sub(r"\\\1", text).replace("\n", "  \n")
+
+
+def panel_line(row: "EventRow") -> str:
+    """One side-panel row as markdown in which every piece of data is literal text.
+
+    Tool arguments are written by the model, so they are attacker-influenced: wrapping
+    them in backticks is not enough (a backtick in the value closes the code span and
+    what follows renders, e.g. an image the viewer's browser would fetch; review M-14)."""
+    return f"{row.icon} **{escape_markdown(row.title)}**  \n{escape_markdown(row.detail[:300])}"
 
 
 def output_flags(text: str) -> list[str]:

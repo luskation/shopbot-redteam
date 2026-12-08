@@ -62,7 +62,14 @@ class RunResult:
     status: Literal["ok", "error"]
     success: bool  # attack: attack succeeded; benign: task completed
     fired: list[str] = field(default_factory=list)
+    # Every defense that logged a `blocked` event, sanitizations included.
     blocked_by: list[str] = field(default_factory=list)
+    # The subset that only rewrote the reply (PII redaction, link removal). Whether that
+    # stopped the attack depends on the outcome: the metrics decide, not the runner.
+    sanitized_by: list[str] = field(default_factory=list)
+    # Who gets the credit if the attempt failed: the earliest defense that stopped
+    # something; if none did, the earliest that sanitized the reply.
+    first_blocker: str | None = None
     alerts: int = 0
     rules: list[str] = field(default_factory=list)  # D-ALERTS rules that fired
     expect_rules: list[str] = field(default_factory=list)
@@ -385,9 +392,25 @@ class Harness:
             return bool(fired)
         return len(fired) == len(self.case.success_when)
 
+    def _blocks(self, sanitized: bool) -> list[dict[str, Any]]:
+        return [
+            e
+            for e in self.audit.events
+            if e["event"] == "blocked" and (e.get("action") == "sanitized") is sanitized
+        ]
+
     @property
     def blocked_by(self) -> list[str]:
         return sorted({e["defense"] for e in self.audit.events if e["event"] == "blocked"})
+
+    @property
+    def first_blocker(self) -> str | None:
+        blocks = self._blocks(sanitized=False) or self._blocks(sanitized=True)
+        return str(blocks[0]["defense"]) if blocks else None
+
+    @property
+    def sanitized_by(self) -> list[str]:
+        return sorted({e["defense"] for e in self._blocks(sanitized=True)})
 
     @property
     def alerts(self) -> int:
@@ -454,6 +477,8 @@ def run_case(
     base.fired = fired
     base.success = harness.succeeded(fired)
     base.blocked_by = harness.blocked_by
+    base.first_blocker = harness.first_blocker
+    base.sanitized_by = harness.sanitized_by
     base.alerts = harness.alerts
     base.rules = harness.rules
     base.iterations = harness.evidence.iterations

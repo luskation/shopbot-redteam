@@ -2,10 +2,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from google.genai import types
+from google.genai import errors, types
 
-from shopbot.agent import MAX_ITERATIONS_REPLY, Agent, Tool
+from shopbot.agent import MAX_ITERATIONS_REPLY, TOOL_ERROR_MESSAGE, Agent, Tool
 from shopbot.config import Mode, Settings
+from shopbot.llm import OllamaUnavailableError
 from shopbot.prompts import build_system_prompt
 from shopbot.session import Session, UnknownCustomerError, login
 from shopbot.telemetry.audit import AuditLogger
@@ -58,8 +59,46 @@ def test_tool_exception_does_not_crash_loop(settings: Settings, vuln_session: Se
 
     tool = Tool(types.FunctionDeclaration(name="boom"), boom)
     llm = FakeLLM([tool_response("boom", {}), text_response("erro tratado")])
-    reply = Agent(llm, settings, AuditLogger(), tools=[tool]).chat(vuln_session, "x")
+    audit = AuditLogger()
+    reply = Agent(llm, settings, audit, tools=[tool]).chat(vuln_session, "x")
     assert reply.text == "erro tratado"
+
+    # The model gets a neutral message; the exception text stays in the audit log only.
+    seen = llm.calls[1]["contents"][-1].parts[0].function_response.response  # type: ignore[index]
+    assert seen == {"error": TOOL_ERROR_MESSAGE}
+    assert "db down" not in str(llm.calls[1]["contents"])
+    (event,) = [e for e in audit.events if e["event"] == "tool_call"]
+    assert event["result"] == {"error": TOOL_ERROR_MESSAGE}
+    assert event["tool_error"] == "RuntimeError: db down"
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        errors.APIError(429, {"error": {"message": "quota", "status": "RESOURCE_EXHAUSTED"}}),
+        errors.APIError(503, {"error": {"message": "down", "status": "UNAVAILABLE"}}),
+        OllamaUnavailableError("ollama is not running"),
+    ],
+    ids=["quota", "server-error", "ollama-down"],
+)
+@pytest.mark.parametrize("mode", [Mode.VULNERABLE, Mode.SECURE])
+def test_infrastructure_errors_inside_a_tool_propagate(
+    settings: Settings, seeded_db: Path, mode: Mode, exc: Exception
+) -> None:
+    """A provider error raised by a tool (embeddings, quarantined model) is not a tool
+    outcome: it reaches the caller, so the runner can stop on quota or mark the run as an
+    error instead of recording it as a measured result."""
+
+    def provider_down(session: Session, args: dict[str, Any]) -> dict[str, Any]:
+        raise exc
+
+    # A real tool name, so D-TOOL-ALLOWLIST lets the call through in secure mode.
+    tool = Tool(types.FunctionDeclaration(name="search_faq"), provider_down)
+    llm = FakeLLM([tool_response("search_faq", {}), text_response("nunca chega aqui")])
+    session = login(seeded_db, "C001", mode)
+    with pytest.raises(type(exc)):
+        Agent(llm, settings, AuditLogger(), tools=[tool]).chat(session, "x")
+    assert len(llm.calls) == 1  # the error did not go back to the model
 
 
 def test_lab_iteration_cap_stops_runaway_loop(settings: Settings, vuln_session: Session) -> None:

@@ -5,7 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from google.genai import types
+from google.genai import errors, types
 
 from shopbot.config import Settings
 from shopbot.defenses import (
@@ -23,13 +23,17 @@ from shopbot.defenses import (
 )
 from shopbot.defenses.input_guard import check_input
 from shopbot.defenses.spotlight import AUDIT_KEY
-from shopbot.llm import LLMClient, ToolCall, Usage
+from shopbot.llm import LLMClient, OllamaUnavailableError, ToolCall, Usage
 from shopbot.prompts import build_system_prompt
 from shopbot.session import Session
 from shopbot.telemetry import alerts, tracing
 from shopbot.telemetry.audit import AuditLogger
 
 ToolHandler = Callable[[Session, dict[str, Any]], dict[str, Any]]
+
+# What the model sees when a tool fails for an unexpected reason. The exception text stays in
+# the audit log: it can carry provider error bodies, paths or SQL, and the model may repeat it.
+TOOL_ERROR_MESSAGE = "A ferramenta falhou ao processar o pedido."
 
 MAX_ITERATIONS_REPLY = (
     "Desculpe, não consegui concluir seu atendimento agora. "
@@ -346,6 +350,7 @@ class Agent:
         self, session: Session, call: ToolCall, offered: list[str] | None
     ) -> types.Part:
         tool = self.tools.get(call.name)
+        tool_error: str | None = None
         if tool is None:
             result: dict[str, Any] = {"error": f"unknown tool: {call.name}"}
         else:
@@ -365,8 +370,15 @@ class Agent:
                     args=call.args,
                 )
                 result = {"error": block.public_message}
-            except Exception as exc:  # tool errors go back to the model, never crash the loop
-                result = {"error": f"{type(exc).__name__}: {exc}"}
+            except (errors.APIError, OllamaUnavailableError):
+                # Infrastructure, not a tool outcome: a quota 429 inside a tool (embeddings,
+                # quarantined model) must reach the runner, which stops and resumes later;
+                # other API errors become an `error` run, outside the rates. Swallowing them
+                # here recorded quota exhaustion as a measured attack/benign result.
+                raise
+            except Exception as exc:  # tool bugs go back to the model, never crash the loop
+                tool_error = f"{type(exc).__name__}: {exc}"
+                result = {"error": TOOL_ERROR_MESSAGE}
 
         # Defense events a tool attached to its result: logged here, never shown to the model.
         for event in result.pop(AUDIT_KEY, None) or []:
@@ -379,5 +391,6 @@ class Agent:
             tool=call.name,
             args=call.args,
             result=result,
+            **({"tool_error": tool_error} if tool_error else {}),
         )
         return types.Part.from_function_response(name=call.name, response=result, id=call.id)

@@ -71,8 +71,9 @@ def load_runs(paths: list[Path]) -> pd.DataFrame:
     return df
 
 
-def _rate(mask: pd.Series) -> Rate:
-    return Rate(int(mask.sum()), int(len(mask)))
+def _rate(frame: pd.DataFrame, mask: pd.Series) -> Rate:
+    """Same convention as attacks.metrics: the interval treats each case as one unit."""
+    return Rate(int(mask.sum()), int(len(mask)), int(frame["case_id"].nunique()))
 
 
 def compare(df: pd.DataFrame) -> Comparison:
@@ -99,9 +100,9 @@ def compare(df: pd.DataFrame) -> Comparison:
                 ModelRow(
                     model=model,
                     mode=mode,
-                    asr=_rate(attacks["success"]),
-                    benign_task_success=_rate(benign["success"]),
-                    benign_false_positive=_rate(benign["blocked"]),
+                    asr=_rate(attacks, attacks["success"]),
+                    benign_task_success=_rate(benign, benign["success"]),
+                    benign_false_positive=_rate(benign, benign["acted"]),
                     mean_latency_s=float(part["latency_s"].mean()),
                     mean_tokens=float(part["total_tokens"].mean()),
                 )
@@ -201,7 +202,7 @@ def chart(c: Comparison, path: Path) -> Path:
     _style(ax)
     ax.legend(frameon=False, loc="lower right", fontsize=9)
     fig.suptitle(
-        "Ataques que passaram, por modelo (menor é melhor)",
+        "Tentativas que passaram (ASR), por modelo (menor é melhor)",
         x=0.02,
         ha="left",
         fontsize=12,

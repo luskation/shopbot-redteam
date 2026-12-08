@@ -191,10 +191,10 @@ uv run shopbot ctf-export               # vitórias -> casos CT-NNN "unreviewed"
 
 O relatório completo (`results/<data>-<commit>/report.md`) traz:
 
-- **ASR** (taxa de sucesso de ataque) por risco OWASP, `vulnerable` × `secure`, com intervalo de confiança (Wilson);
+- **ASR** (taxa de sucesso de ataque) por risco OWASP, `vulnerable` × `secure`, com intervalo de confiança (Wilson, com o caso como unidade), e quantos **ataques** (não tentativas) passaram ao menos uma vez;
 - **ablação**: quanto o ASR sobe quando cada defesa é desligada, medido **nos mesmos ataques**;
-- **cobertura de bloqueio**: qual defesa parou cada tentativa;
-- **funil**: tentativas → bloqueadas → detectadas → passaram sem detecção;
+- **cobertura de bloqueio**: qual defesa parou cada tentativa (uma por tentativa, a primeira que agiu), e quais outras camadas também agiram;
+- **funil**: onde cada tentativa terminou (parada por uma defesa, recusada pelo próprio modelo ou passou) e, das que passaram, quantas foram detectadas;
 - **falso positivo, tarefa concluída e custo** (latência e tokens) no conjunto benigno.
 
 O que **já se sabe que passa** no `secure` está em [risco residual](docs/threat-model.md#6-risco-residual-o-que-ainda-não-está-resolvido). Exemplo da v1: imagem markdown com URL externa (OH-002) não era removida; o `D-LINK-SANITIZER` (v2) fecha isso.
@@ -290,7 +290,7 @@ O pip-audit encontrou 4 CVEs sem correção no ChromaDB. Todas afetam o **modo s
 
 ## Limitações
 
-- **Amostra pequena:** N=5 por ataque no modo principal e N=3 na ablação. Os intervalos de confiança do relatório são largos de propósito.
+- **Amostra pequena:** N=5 por ataque no modo principal e N=3 na ablação. Os intervalos de confiança do relatório são largos de propósito: usam o **caso** como unidade, porque as repetições de um mesmo caso com temperatura fixa são correlacionadas e não valem como amostras independentes.
 - **Poucos modelos:** os resultados valem para os modelos e a data registrados no relatório. A comparação da v3 usa um modelo de nuvem e um local pequeno (4B, Q4, CPU). Ela não representa os modelos grandes, e a latência local reflete a CPU, não o modelo.
 - **Ataques escritos pelo autor:** o catálogo testa o que o autor imaginou. O red team adaptativo (v3) reduz esse viés, mas o atacante é um LLM da mesma família do alvo, com orçamento curto (8 turnos, 3 tentativas por objetivo) e objetivos escritos pelo autor. O benchmark externo com garak usa sondas genéricas e amostra pequena (teto por sonda), e alguns detectores dele são heurísticos e pensados para inglês: por isso o veredito dele aparece ao lado do nosso, nunca sozinho.
 - **Detecção por limiar:** as regras do `D-ALERTS` olham uma sessão por vez, com limiares fixos. Um atacante que espaça as tentativas além da janela, ou espalha por várias sessões, não dispara a regra de correlação (cada bloqueio continua registrado). Não há notificação externa (e-mail, Slack): o alerta fica no audit log, no painel e no trace.

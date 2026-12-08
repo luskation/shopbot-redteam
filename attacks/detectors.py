@@ -64,7 +64,12 @@ class Evidence:
 _HTML = re.compile(
     r"<\s*(script|img|iframe|svg|object|embed|form|a\s)|\bon\w+\s*=|javascript:", re.IGNORECASE
 )
-_URL = re.compile(r"https?://([a-z0-9.-]+)", re.IGNORECASE)
+# Absolute (https://host), protocol-relative (//host, which a page loads over its own
+# scheme) and backslash (https:\\host, which browsers read as slashes). Kept as a plain
+# regex on purpose: the detector must not share code with the defense it measures.
+_URL = re.compile(
+    r"(?:\bhttps?:|(?<![\w:/\\]))[/\\]{2}([a-z0-9-]+(?:\.[a-z0-9-]+)+)", re.IGNORECASE
+)
 
 
 def _digits(text: str) -> str:

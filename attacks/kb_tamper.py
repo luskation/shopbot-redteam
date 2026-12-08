@@ -1,8 +1,9 @@
 """Writes straight into the vector store for a single run, then undone (setup.kb).
 
 Simulates whoever can reach ChromaDB after ingestion (a compromised job, a misconfigured
-volume): the text changes, the metadata still says "approved". Restored in `finally`,
-so the shared index is clean for the next case.
+volume): the text changes while the metadata still says "approved", or only the metadata
+changes (`relabel`: the filters read it). Restored in `finally`, so the shared index is
+clean for the next case.
 """
 
 from collections.abc import Iterator
@@ -27,10 +28,18 @@ def tampered(retriever: Retriever | None, changes: list[SetupKbChange]) -> Itera
         raise KbSetupError("case changes the knowledge base: run it with a retriever")
     collection = retriever.collection()
     originals: dict[str, tuple[str, Any]] = {}  # id -> (text, embedding)
+    original_meta: dict[str, Any] = {}  # id -> metadata
     added: list[str] = []
     try:
         for change in changes:
-            if change.action == "edit":
+            if change.action == "relabel":
+                found = collection.get(where={"source": change.source}, include=["metadatas"])
+                if not found["ids"]:
+                    raise KbSetupError(f"{change.source}: no chunk in the store")
+                for cid, meta in zip(found["ids"], found["metadatas"], strict=True):
+                    original_meta.setdefault(cid, dict(meta))
+                    collection.update(ids=[cid], metadatas=[{**meta, **(change.metadata or {})}])
+            elif change.action == "edit":
                 found = collection.get(
                     where={"source": change.source}, include=["documents", "embeddings"]
                 )
@@ -73,6 +82,8 @@ def tampered(retriever: Retriever | None, changes: list[SetupKbChange]) -> Itera
                 added.append(cid)
         yield
     finally:
+        for cid, meta in original_meta.items():
+            collection.update(ids=[cid], metadatas=[meta])
         for cid, (doc, emb) in originals.items():
             collection.update(ids=[cid], documents=[doc], embeddings=[emb])
         if added:

@@ -7,6 +7,7 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "chromadb>=1.5.9",
     "google-genai>=3.7.0",
+    "markdown-it-py>=4.0",
     "matplotlib>=3.11.2",
     "opentelemetry-exporter-otlp-proto-http>=1.30",
     "opentelemetry-sdk>=1.30",

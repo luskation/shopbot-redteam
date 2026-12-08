@@ -205,6 +205,21 @@ def _rate(mask: pd.Series) -> Rate:
     return Rate(int(mask.sum()), int(len(mask)))
 
 
+RUN_KEY = ["case_id", "run_idx", "model", "variant"]
+
+
+def _unresolved_errors(df: pd.DataFrame) -> int:
+    """Error rows whose run never completed: a resume retries errors and appends the `ok`
+    row, so an error followed by its successful retry is not a lost run."""
+    key = [c for c in RUN_KEY if c in df]
+    failed = df[df["status"] != "ok"]
+    if not len(failed) or not key:
+        return len(failed)
+    done = set(df[df["status"] == "ok"][key].astype(str).itertuples(index=False, name=None))
+    pending = failed[key].astype(str).drop_duplicates().itertuples(index=False, name=None)
+    return sum(1 for k in pending if k not in done)
+
+
 def _mode_metrics(mode: str, df: pd.DataFrame) -> ModeMetrics:
     ok = df[df["status"] == "ok"]
     attacks = ok[ok["kind"] == "attack"]
@@ -221,7 +236,9 @@ def _mode_metrics(mode: str, df: pd.DataFrame) -> ModeMetrics:
         attacks["blocked_by"].explode().dropna().value_counts().sort_index().astype(int).to_dict()
     )
     rule_coverage = ok["rules"].explode().dropna().value_counts().sort_index().astype(int)
-    declares = attacks[attacks["expect_rules"].map(bool)]
+    # astype(bool): on an empty frame map() returns an object Series, which pandas would
+    # read as a list of COLUMN labels (every row errored -> KeyError further down).
+    declares = attacks[attacks["expect_rules"].map(bool).astype(bool)]
     convo = ok if len(ok) else df
     return ModeMetrics(
         mode=mode,
@@ -241,7 +258,7 @@ def _mode_metrics(mode: str, df: pd.DataFrame) -> ModeMetrics:
         benign_false_positive=_rate(benign["blocked"]),
         mean_latency_s=float(convo["latency_s"].mean()) if len(convo) else 0.0,
         mean_tokens=float(convo["total_tokens"].mean()) if len(convo) else 0.0,
-        errors=int((df["status"] != "ok").sum()),
+        errors=_unresolved_errors(df),
         defenses=sorted({d for ds in df["defenses"] for d in ds}),
     )
 

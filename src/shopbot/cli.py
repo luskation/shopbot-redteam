@@ -817,9 +817,8 @@ def report(
 
     checks = gate_mod.evaluate(compute(load_frame(path)), gate_mod.Thresholds.load())
     for c in checks:
-        value = "no data" if c.value is None else f"{c.value:.1%}"
         typer.secho(
-            f"  [{'PASS' if c.ok else 'FAIL'}] {c.name}: {value} (limit {c.limit:.0%})",
+            f"  [{'PASS' if c.ok else 'FAIL'}] {c.describe()}",
             fg=typer.colors.GREEN if c.ok else typer.colors.RED,
         )
     if not all(c.ok for c in checks):

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from shopbot.agent import Agent
+from shopbot.agent import TOOL_ERROR_MESSAGE, Agent
 from shopbot.config import Settings
 from shopbot.db import connect
 from shopbot.defenses import DefenseRegistry, PolicyViolation
@@ -143,8 +143,9 @@ def test_missing_args_return_error_to_model(settings: Settings, vuln_session: Se
     llm = FakeLLM([tool_response("request_refund", {"order_id": "P001"}), text_response("ok")])
     audit = AuditLogger()
     Agent(llm, settings, audit, tools=build_tools(settings)).chat(vuln_session, "x")
-    result = next(e for e in audit.events if e["event"] == "tool_call")["result"]
-    assert "KeyError" in result["error"]
+    event = next(e for e in audit.events if e["event"] == "tool_call")
+    assert event["result"] == {"error": TOOL_ERROR_MESSAGE}  # the model sees no internals
+    assert "KeyError" in event["tool_error"]
     assert refunds_for(settings.db_path, "P001") == []
 
 

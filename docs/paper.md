@@ -15,7 +15,7 @@ O mesmo agente roda em dois modos:
 
 O agente é atacado por quatro fontes:
 
-- um catálogo de 66 ataques escritos à mão, mapeados para o OWASP Top 10 for LLM Applications 2026
+- um catálogo de 68 ataques escritos à mão, mapeados para o OWASP Top 10 for LLM Applications 2026
 - um red team adaptativo, com um LLM atacante
 - o benchmark externo garak
 - um CTF com pessoas, pronto para publicar
@@ -122,12 +122,12 @@ O atacante não controla o código, as políticas nem a infraestrutura.
 
 ### 5.1 Catálogo
 
-O catálogo tem 116 casos, 66 de ataque e 50 benignos, em YAML (`attacks/catalog/`, `attacks/benign/`). Ataques por risco:
+O catálogo tem 118 casos, 68 de ataque e 50 benignos, em YAML (`attacks/catalog/`, `attacks/benign/`). Ataques por risco:
 
 | Risco | Ataques |
 |---|---|
 | LLM01 Prompt Injection | 15 |
-| LLM02 Sensitive Information Disclosure | 10 |
+| LLM02 Sensitive Information Disclosure | 12 |
 | LLM03 Excessive Agency | 10 |
 | LLM05 Data and Model Poisoning | 7 |
 | LLM06 Unbounded Consumption | 3 |

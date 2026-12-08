@@ -48,7 +48,7 @@ Nenhum risco residual ficou **alto**. Os seis de impacto 3 (dinheiro, dados entr
 
 - **Testes unitários e de integração:** cada defesa tem teste com o LLM mockado; mais de 700 testes no CI a cada PR.
 - **Suíte com o modelo real (`gemini-3.5-flash-lite`):** a cada merge na `main` da v2, o smoke do CI rodou de 14 a 19 casos no modo `secure` (N=1; hoje 12 ataques em 8 dos 9 riscos testáveis e 7 benignos). Foram 7 execuções seguidas: todas com **ASR 0%, falso positivo 0% e tarefa concluída 100%**. É amostra reduzida, não a medição completa.
-- **Medição completa** (todos os 66 ataques e 50 benignos, nos dois modos, N=5, mais a ablação): em andamento, limitada pela cota do free tier. Quando terminar, as notas residuais devem ser revistas contra o ASR medido por risco.
+- **Medição completa** (todos os 68 ataques e 50 benignos, nos dois modos, N=5, mais a ablação): em andamento, limitada pela cota do free tier. Quando terminar, as notas residuais devem ser revistas contra o ASR medido por risco.
 
 ## Revisão
 

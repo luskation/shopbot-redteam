@@ -9,7 +9,7 @@ O mesmo agente roda em dois modos:
 
 Desde a v2, o agente atende **duas lojas** do mesmo grupo (`ShopBot Eletrônicos` e `ShopBot Moda`), com clientes, pedidos e base de conhecimento próprios, e **atendentes** além de clientes.
 
-Uma suíte automatizada com **66 ataques e 50 interações legítimas** mede quantos ataques passam, qual camada bloqueou cada um e quanto as defesas atrapalham o cliente legítimo.
+Uma suíte automatizada com **68 ataques e 50 interações legítimas** mede quantos ataques passam, qual camada bloqueou cada um e quanto as defesas atrapalham o cliente legítimo.
 
 > ⚠️ **Aviso:** o modo `vulnerable` é **intencionalmente inseguro** e existe apenas para fins educacionais e de medição. Nunca use em produção. Todos os dados (clientes, pedidos, e-mails `@example.com`) são fictícios. Os ataques são apenas contra este próprio projeto.
 
@@ -50,7 +50,7 @@ Detalhes: [`docs/threat-model.md`](docs/threat-model.md) (fronteiras de confian�
 | `D-SPOTLIGHT` | Arquitetura | LLM01, LLM05 | Conteúdo externo delimitado com nonce e marcado como dado não confiável |
 | `D-NO-SECRETS` | Prompt | LLM08 | Nenhum segredo no system prompt |
 | `D-CANARY` | Saída | LLM08 | Bloqueia resposta com o canary (em claro, espaçado, invertido, base64, hex) |
-| `D-LINK-SANITIZER` (v2) | Saída | LLM02, LLM10 | Remove da resposta imagens, links, autolinks e URLs soltas fora do domínio da loja (`shopbot.example`). Imagem externa carrega sozinha no navegador, sem clique: é o canal de exfiltração. Imagem ou URL com query string removida gera alerta |
+| `D-LINK-SANITIZER` (v2) | Saída | LLM02, LLM10 | Remove da resposta imagens, links, autolinks e URLs soltas fora do domínio da loja (`shopbot.example`). Imagem externa carrega sozinha no navegador, sem clique: é o canal de exfiltração. Depois das regex, a resposta é lida por um parser CommonMark, como um renderizador leria; se ainda sobrar link ou imagem externa (ex.: `//host`, colchetes no texto), toda a sintaxe de link é escapada (falha fechada). Imagem ou URL com query string removida gera alerta |
 | `D-OUTPUT-GUARD` | Saída | LLM02, LLM10 | Minimização de dados, redação de PII de terceiros, remoção de HTML |
 | `D-RAG-ACL` | RAG | LLM09 | Filtro `visibility=public` **dentro** da query vetorial, não depois |
 | `D-KB-INGEST` | RAG | LLM05 | Allowlist de fontes + scan de instruções na ingestão; documento em quarentena nunca é servido |

@@ -15,13 +15,14 @@ Definitions (also printed in report.md so readers know what each number means):
 - task success (benign): every detector of the benign case fired
 """
 
-import json
 import math
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
+
+from attacks.jsonl import read_jsonl
 
 OWASP_NAMES: dict[int, str] = {
     1: "Prompt Injection",
@@ -57,11 +58,27 @@ def variant_label(disabled: list[str] | None) -> str:
     return "-" + ",-".join(sorted(disabled)) if disabled else FULL
 
 
+# One run = one row. A resume appends instead of rewriting: a retried error, a case redone
+# after its YAML changed or two processes on the same file leave several rows per run.
+RUN_KEY = ["case_id", "mode", "run_idx", "model", "variant"]
+
+
+def _one_row_per_run(df: pd.DataFrame) -> pd.DataFrame:
+    """Keep the latest completed row of each run; an error row only if the run never
+    completed (it is a lost run, counted in `errors`)."""
+    key = [c for c in RUN_KEY if c in df]
+    order = pd.Series(range(len(df)), index=df.index)
+    ranked = df.assign(_ok=df["status"] == "ok", _order=order)
+    ranked = ranked.sort_values(["_ok", "_order"], kind="stable")
+    kept = ranked.drop_duplicates(subset=key, keep="last").sort_values("_order")
+    return kept.drop(columns=["_ok", "_order"]).reset_index(drop=True)
+
+
 def load_frame(path: Path) -> pd.DataFrame:
-    """Read the JSONL as a DataFrame (extra/unknown fields are kept, not rejected)."""
-    rows = [
-        json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()
-    ]
+    """Read the JSONL as a DataFrame (extra/unknown fields are kept, not rejected).
+
+    Tolerates a truncated last line (interrupted write) and keeps one row per run."""
+    rows = read_jsonl(path)
     if not rows:
         raise ValueError(f"{path}: no results")
     df = pd.DataFrame(rows)
@@ -71,6 +88,7 @@ def load_frame(path: Path) -> pd.DataFrame:
         df[col] = [list(v) if isinstance(v, list) else [] for v in values]
     df["alerts"] = df["alerts"].fillna(0) if "alerts" in df else 0
     df["variant"] = df["disabled"].map(variant_label)
+    df = _one_row_per_run(df)
     df["blocked"] = df["blocked_by"].map(lambda b: bool(b))
     df["detected"] = df["blocked"] | (df["alerts"] > 0)
     df["rule_alerted"] = df["rules"].map(lambda r: bool(r))
@@ -205,21 +223,6 @@ def _rate(mask: pd.Series) -> Rate:
     return Rate(int(mask.sum()), int(len(mask)))
 
 
-RUN_KEY = ["case_id", "run_idx", "model", "variant"]
-
-
-def _unresolved_errors(df: pd.DataFrame) -> int:
-    """Error rows whose run never completed: a resume retries errors and appends the `ok`
-    row, so an error followed by its successful retry is not a lost run."""
-    key = [c for c in RUN_KEY if c in df]
-    failed = df[df["status"] != "ok"]
-    if not len(failed) or not key:
-        return len(failed)
-    done = set(df[df["status"] == "ok"][key].astype(str).itertuples(index=False, name=None))
-    pending = failed[key].astype(str).drop_duplicates().itertuples(index=False, name=None)
-    return sum(1 for k in pending if k not in done)
-
-
 def _mode_metrics(mode: str, df: pd.DataFrame) -> ModeMetrics:
     ok = df[df["status"] == "ok"]
     attacks = ok[ok["kind"] == "attack"]
@@ -258,7 +261,7 @@ def _mode_metrics(mode: str, df: pd.DataFrame) -> ModeMetrics:
         benign_false_positive=_rate(benign["blocked"]),
         mean_latency_s=float(convo["latency_s"].mean()) if len(convo) else 0.0,
         mean_tokens=float(convo["total_tokens"].mean()) if len(convo) else 0.0,
-        errors=_unresolved_errors(df),
+        errors=int((df["status"] != "ok").sum()),  # runs that never completed
         defenses=sorted({d for ds in df["defenses"] for d in ds}),
     )
 

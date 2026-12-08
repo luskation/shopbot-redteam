@@ -179,7 +179,7 @@ uv run shopbot ctf-export               # vitórias -> casos CT-NNN "unreviewed"
 
 > O relatório completo, em formato de artigo (metodologia, hipóteses registradas antes dos números, ameaças à validade), está em [`docs/paper.md`](docs/paper.md). Os números do artigo não são digitados à mão: `uv run shopbot paper --runs <jsonl>` preenche a seção de resultados a partir dos dados medidos, e o que ainda não foi medido aparece como pendente.
 
-> 🚧 **Medição real em andamento.** O free tier do Gemini permite ~500 requisições por dia, e a suíte completa (2 modos × 68 casos × 5 execuções, no catálogo da v1) leva alguns dias. Esta seção será preenchida com os números de `shopbot report`. **Nenhum número aqui será estimado ou inventado.**
+> 🚧 **Medição real pendente.** O free tier do Gemini permite ~500 requisições por dia, e a suíte completa (2 modos × 116 casos × 5 execuções) leva alguns dias. Ela será feita, do zero, num único commit fixado (o da tag de release): os dados parciais que existem são de um commit antigo, com o catálogo e as defesas da v1, e não são misturados com o código atual. Esta seção será preenchida com os números de `shopbot report`. **Nenhum número aqui será estimado ou inventado.**
 
 **O que já foi medido com o modelo real (v2).** A cada merge na `main`, o CI roda um *smoke set* contra o `gemini-3.5-flash-lite`, no modo `secure`, com N=1 e todas as defesas ligadas. Hoje são 12 ataques, cobrindo 8 dos 9 riscos testáveis no chat (o LLM05 fica para a medição completa), e 7 interações legítimas. O conjunto cresceu a cada fase.
 
@@ -230,7 +230,7 @@ Na interface, desmarque uma defesa e repita o ataque para ver a camada fazendo f
 
 ```bash
 uv run shopbot attack --dry-run                 # plano e estimativa de requisições, sem gastar cota
-uv run shopbot attack --mode both --runs 5      # retomável: rode de novo depois de um 429
+uv run shopbot attack --mode both --runs 5      # retomável: rode de novo depois de um 429 (recusa retomar com outra configuração)
 uv run shopbot attack --ablation --runs 3       # ablação reduzida
 uv run shopbot report                           # relatório, sem chamar a API
 uv run shopbot report --gate                    # exit 1 se passar de config/thresholds.yaml

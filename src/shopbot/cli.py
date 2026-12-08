@@ -9,8 +9,10 @@ import typer
 from attacks.runner import (
     EST_CALLS_PER_TURN,
     Job,
+    ResumeConflictError,
     RunResult,
     ablation_jobs,
+    check_resumable,
     estimate_requests,
     git_commit,
     load_results,
@@ -424,7 +426,13 @@ def attack(
         jobs = [Job("suite", cases, modes, settings.disabled_defenses)]
 
     out_path = out or Path("results/runs") / f"{git_commit()}-{settings.chat_model_slug}.jsonl"
-    already = {r.key for r in load_results(out_path) if r.status == "ok"}
+    try:
+        existing = load_results(out_path)
+        check_resumable(existing, settings)
+    except (ResumeConflictError, ValueError) as exc:  # ValueError: corrupt results file
+        typer.secho(f"{out_path}: {exc}", fg=typer.colors.RED)
+        raise typer.Exit(1) from exc
+    already = {r.key for r in existing if r.status == "ok"}
     total_pending, total_requests = 0, 0
     for job in jobs:
         job_settings = settings.model_copy(update={"disabled_defenses": job.disabled})

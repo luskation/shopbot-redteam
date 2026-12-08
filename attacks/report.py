@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from attacks import charts
+from attacks.jsonl import read_jsonl
 from attacks.metrics import FULL, OWASP_NAMES, Rate, Report, compute, load_frame
 from attacks.spec import load_suite
 
@@ -242,7 +243,7 @@ def build_report(
     ]
     if report.ablation:
         images.append(charts.ablation(report, target / "ablation.png").name)
-    raw = [json.loads(line) for line in source.read_text(encoding="utf-8").splitlines() if line]
+    raw = read_jsonl(source)
     payload = {**report.to_dict(), "runs": raw}  # self-contained: metrics + raw runs
     extra: list[str] = []
     if adaptive is not None:

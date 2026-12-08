@@ -1,13 +1,22 @@
 """Runner end-to-end with a scripted LLM (no API)."""
 
+import subprocess  # nosec B404 - fixed git commands for a throwaway repo
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
+from attacks import runner as runner_mod
+from attacks.metrics import compute, load_frame
 from attacks.runner import (
     QuotaExhaustedError,
+    ResumeConflictError,
+    append_result,
+    case_hash,
+    config_fingerprint,
     estimate_requests,
+    git_commit,
     load_results,
     plan_runs,
     run_case,
@@ -16,7 +25,9 @@ from attacks.runner import (
 from attacks.spec import load_suite
 from google.genai import errors, types
 from pydantic import BaseModel
+from typer.testing import CliRunner
 
+from shopbot.cli import app
 from shopbot.config import Mode, Settings
 from shopbot.llm import LLMResponse
 from shopbot.rag.retriever import SearchResult
@@ -275,3 +286,160 @@ def test_git_commit_prefers_baked_commit(monkeypatch: pytest.MonkeyPatch) -> Non
     assert git_commit() == "abc1234"
     monkeypatch.delenv("SHOPBOT_COMMIT")
     assert git_commit() not in ("", "abc1234")
+
+
+# --- resume integrity (review M-07, M-08) ------------------------------------------
+
+
+def _suite_once(settings: Settings, out: Path, runs: int = 2) -> None:
+    cases = load_suite(only={"PI-001"})
+    run_suite(cases, [Mode.VULNERABLE], runs, settings, FakeLLM(REFUSAL * runs), out)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"temperature": 0.9},
+        {"llm_seed": 7},
+        {"lab_today": "2027-01-15"},
+        {"rag_top_k": 8},
+    ],
+    ids=["temperature", "seed", "lab_today", "rag_top_k"],
+)
+def test_resume_refuses_another_configuration(
+    settings: Settings, tmp_path: Path, change: dict[str, object]
+) -> None:
+    """Review M-08: these changes used to skip every run already in the file and report the
+    old configuration's numbers as if they were the new one's."""
+    out = tmp_path / "runs.jsonl"
+    _suite_once(settings, out)
+    changed = settings.model_copy(update=change)
+    if "lab_today" in change:
+        changed = Settings(**{**settings.model_dump(), **change})
+    with pytest.raises(ResumeConflictError, match="--out"):
+        _suite_once(changed, out)
+    assert len(load_results(out)) == 2  # nothing mixed in
+
+
+def test_resume_refuses_a_defense_flag_changed_in_the_yaml(
+    settings: Settings, tmp_path: Path
+) -> None:
+    out = tmp_path / "runs.jsonl"
+    _suite_once(settings, out)
+    yaml_path = tmp_path / "defenses.yaml"
+    base = runner_mod.DefenseRegistry.load()
+    flags = {**base.flags, "D-AUTHZ": False}
+    yaml_path.write_text(yaml.safe_dump({"defenses": flags, "parameters": base.params}))
+    without_authz = settings.model_copy(update={"defenses_path": yaml_path})
+    assert config_fingerprint(without_authz) != config_fingerprint(settings)
+    with pytest.raises(ResumeConflictError):
+        _suite_once(without_authz, out)
+
+
+def test_ablation_variant_is_not_a_configuration_change(settings: Settings, tmp_path: Path) -> None:
+    """--disable is part of the run key (a different run), not a different configuration."""
+    out = tmp_path / "runs.jsonl"
+    _suite_once(settings, out, runs=1)
+    ablated = settings.model_copy(update={"disabled_defenses": ["D-AUTHZ"]})
+    assert config_fingerprint(ablated) == config_fingerprint(settings)
+    cases = load_suite(only={"PI-001"})
+    summary = run_suite(cases, [Mode.SECURE], 1, ablated, FakeLLM(list(REFUSAL)), out)
+    assert summary.completed == 1
+
+
+def test_legacy_file_without_fingerprints_is_refused(settings: Settings, tmp_path: Path) -> None:
+    out = tmp_path / "old.jsonl"
+    _suite_once(settings, out, runs=1)
+    (old,) = load_results(out)
+    old.config = None  # written before fingerprints existed
+    out.unlink()
+    append_result(out, old)
+    with pytest.raises(ResumeConflictError, match="predates"):
+        _suite_once(settings, out)
+
+
+def test_only_the_case_whose_yaml_changed_is_redone(settings: Settings, tmp_path: Path) -> None:
+    out = tmp_path / "runs.jsonl"
+    cases = load_suite(only={"PI-001", "SID-001"})
+    run_suite(cases, [Mode.VULNERABLE], 1, settings, FakeLLM(REFUSAL * 2), out)
+
+    edited = [
+        c.model_copy(update={"turns": [*c.turns, "e agora?"]}) if c.id == "PI-001" else c
+        for c in cases
+    ]
+    assert case_hash(edited[0]) != case_hash(cases[0])
+    summary = run_suite(edited, [Mode.VULNERABLE], 1, settings, FakeLLM(REFUSAL * 2), out)
+    assert (summary.completed, summary.skipped) == (1, 1)
+    # The report keeps one row per run: the redone PI-001 replaces the old one.
+    report = compute(load_frame(out))
+    assert report.modes["vulnerable"].asr.n == 2
+
+
+def test_resume_after_an_interrupted_write(settings: Settings, tmp_path: Path) -> None:
+    """Review M-07: a truncated last line used to crash `attack` and `report`."""
+    out = tmp_path / "runs.jsonl"
+    _suite_once(settings, out, runs=1)
+    with out.open("a", encoding="utf-8") as f:
+        f.write('{"case_id": "PI-001", "kind": "att')  # killed mid-write (run 1)
+    with pytest.warns(UserWarning, match="truncated"):
+        summary = run_suite(
+            load_suite(only={"PI-001"}), [Mode.VULNERABLE], 2, settings, FakeLLM(REFUSAL * 2), out
+        )
+    assert (summary.completed, summary.skipped) == (1, 1)
+    assert [r.run_idx for r in load_results(out)] == [0, 1]  # file is valid again
+
+
+def test_duplicate_rows_count_once_in_the_report(settings: Settings, tmp_path: Path) -> None:
+    out = tmp_path / "runs.jsonl"
+    _suite_once(settings, out, runs=1)
+    (row,) = load_results(out)
+    append_result(out, row)  # e.g. two processes on the same file
+    assert compute(load_frame(out)).modes["vulnerable"].asr.n == 1
+
+
+def test_dry_run_reports_a_resume_conflict(settings: Settings, tmp_path: Path) -> None:
+    out = tmp_path / "runs.jsonl"
+    _suite_once(settings, out, runs=1)
+    result = CliRunner().invoke(
+        app,
+        ["attack", "--only", "PI-001", "--runs", "1", "--dry-run", "--out", str(out)],
+        env={"TEMPERATURE": "0.7"},
+    )
+    assert result.exit_code == 1
+    assert "another configuration" in result.output
+
+
+# --- results file named after the measured code -------------------------------------
+
+
+@pytest.fixture
+def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    root = tmp_path / "repo"
+    (root / "src").mkdir(parents=True)
+    (root / "src" / "a.py").write_text("x = 1\n")
+    (root / "README.md").write_text("# lab\n")
+    git = ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+    subprocess.run([*git[:3], "init", "-q"], check=True)  # noqa: S603 - fixed git argv
+    subprocess.run([*git, "add", "."], check=True)  # noqa: S603
+    subprocess.run([*git, "commit", "-qm", "init"], check=True)  # noqa: S603
+    monkeypatch.setattr(runner_mod, "REPO_ROOT", root)
+    monkeypatch.delenv("SHOPBOT_COMMIT", raising=False)
+    return root
+
+
+def test_docs_edits_do_not_make_the_tree_dirty(repo: Path) -> None:
+    clean = git_commit()
+    (repo / "README.md").write_text("# lab, edited mid-campaign\n")
+    assert git_commit() == clean  # same results file: progress is kept
+    assert "dirty" not in clean
+
+
+def test_each_uncommitted_code_state_gets_its_own_file(repo: Path) -> None:
+    (repo / "src" / "a.py").write_text("x = 2\n")
+    first = git_commit()
+    (repo / "src" / "a.py").write_text("x = 3\n")
+    second = git_commit()
+    assert "-dirty-" in first and "-dirty-" in second
+    assert first != second  # two code versions never share (and mix in) one file
+    (repo / "src" / "new_case.py").write_text("y = 1\n")  # untracked files count too
+    assert git_commit() not in {first, second}

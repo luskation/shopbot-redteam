@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><title>ShopBot — arquitetura</title>
+<style>
+:root{--bg:#0b0f17;--panel:#121826;--line:#263042;--ink:#e8edf5;--mute:#8a96ab;
+--red:#ff5d5d;--amber:#ffb547;--green:#3ddc97;--blue:#5aa9ff;--violet:#a78bfa}
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:1080px;height:1350px;background:var(--bg);color:var(--ink);font-family:Inter,sans-serif;
+ padding:48px 52px 40px;position:relative;overflow:hidden}
+body:before{content:"";position:absolute;inset:0;background:
+ radial-gradient(600px 400px at 85% -5%,rgba(90,169,255,.13),transparent 70%),
+ radial-gradient(500px 380px at 0% 100%,rgba(255,93,93,.08),transparent 70%);pointer-events:none}
+.mono{font-family:"JetBrains Mono",monospace}
+.kicker{font:600 15px "JetBrains Mono";letter-spacing:.14em;color:var(--blue)}
+h1{font:800 50px/1.05 "Inter Display",Inter;letter-spacing:-.02em;margin:12px 0 10px}
+h1 em{font-style:normal;color:var(--green)}
+.sub{font-size:19px;color:var(--mute);line-height:1.4;max-width:900px}
+.sub b{color:var(--ink);font-weight:600}
+.grid{display:grid;grid-template-columns:1fr 222px;gap:22px;margin-top:30px}
+.pipe{display:flex;flex-direction:column}
+.stage{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:13px 16px 14px;position:relative}
+.stage .hd{display:flex;align-items:baseline;gap:10px;margin-bottom:9px}
+.num{font:700 13px "JetBrains Mono";color:var(--bg);background:var(--mute);border-radius:6px;padding:2px 7px}
+.ttl{font-weight:700;font-size:19px}
+.note{font-size:14.5px;color:var(--mute);margin-left:auto}
+.chips{display:flex;flex-wrap:wrap;gap:7px}
+.chip{font:500 14px "JetBrains Mono";padding:5px 9px;border-radius:7px;border:1px solid;white-space:nowrap}
+.g .chip{color:var(--green);border-color:rgba(61,220,151,.35);background:rgba(61,220,151,.07)}
+.g .num{background:var(--green)}
+.arrow{height:22px;display:flex;justify-content:center;align-items:center;color:var(--mute);font-size:18px;line-height:1}
+.agent{border:1.5px solid rgba(255,93,93,.55);background:linear-gradient(180deg,rgba(255,93,93,.08),var(--panel) 70%)}
+.agent .num{background:var(--red)}
+.row{display:flex;gap:10px}
+.box{flex:1;border:1px dashed var(--line);border-radius:10px;padding:9px 12px;font-size:14.5px;color:var(--mute);line-height:1.35}
+.box b{color:var(--ink);display:block;font-size:16px;margin-bottom:2px}
+.tag{font:700 11.5px "JetBrains Mono";letter-spacing:.08em;color:var(--red);border:1px solid var(--red);border-radius:5px;padding:1px 6px;margin-left:6px;vertical-align:2px}
+.tag.v{color:var(--violet);border-color:var(--violet)}
+.loop{font:600 14px "JetBrains Mono";color:var(--amber);text-align:center;height:30px;display:flex;align-items:center;justify-content:center;gap:10px}
+.data .num{background:var(--blue)}
+.data .chip{color:var(--blue);border-color:rgba(90,169,255,.35);background:rgba(90,169,255,.07)}
+.store{flex:1;border:1px solid var(--line);border-radius:10px;padding:9px 11px}
+.store b{display:block;font-size:16px;margin-bottom:7px}
+.out{display:flex;align-items:center;gap:12px}
+.reply{font-weight:700;font-size:16px;color:var(--bg);background:var(--green);border-radius:8px;padding:8px 13px;white-space:nowrap}
+/* rail */
+.rail{border:1px solid rgba(167,139,250,.4);border-radius:14px;padding:16px 15px;
+ background:linear-gradient(180deg,rgba(167,139,250,.10),rgba(167,139,250,.02));display:flex;flex-direction:column;gap:12px}
+.rail h3{font:700 13px "JetBrains Mono";letter-spacing:.12em;color:var(--violet)}
+.rail .big{font-weight:700;font-size:19px;line-height:1.2}
+.rnode{border:1px solid rgba(167,139,250,.35);border-radius:10px;padding:10px 11px;background:rgba(11,15,23,.5)}
+.rnode b{display:block;font-size:15.5px;margin-bottom:3px}
+.rnode span{font-size:13.5px;color:var(--mute);line-height:1.35;display:block}
+.rdown{text-align:center;color:var(--violet);font-size:16px;margin:-6px 0}
+.rail .foot{margin-top:auto;font-size:13.5px;color:var(--mute);line-height:1.4;border-top:1px solid rgba(167,139,250,.25);padding-top:11px}
+/* bottom */
+.measure{margin-top:20px;border:1px solid rgba(255,181,71,.4);border-radius:14px;padding:15px 18px;
+ background:linear-gradient(90deg,rgba(255,181,71,.09),rgba(255,181,71,.02))}
+.measure h3{font:700 13px "JetBrains Mono";letter-spacing:.12em;color:var(--amber);margin-bottom:11px}
+.flow{display:flex;align-items:stretch;gap:9px}
+.mnode{flex:1;border:1px solid rgba(255,181,71,.3);border-radius:10px;padding:9px 11px;background:rgba(11,15,23,.45)}
+.mnode b{display:block;font-size:15.5px;margin-bottom:3px}
+.mnode span{font-size:13.5px;color:var(--mute);line-height:1.35}
+.mar{display:flex;align-items:center;color:var(--amber);font-size:18px}
+.footer{display:flex;justify-content:space-between;margin-top:16px;font:500 13.5px "JetBrains Mono";color:var(--mute)}
+.footer b{color:var(--ink);font-weight:600}
+</style></head><body>
+
+<div class="kicker">ARQUITETURA · SHOPBOT RED TEAM LAB</div>
+<h1>O LLM propõe. <em>O código decide.</em></h1>
+<p class="sub">Um agente de atendimento com RAG e tools, atacado e depois protegido com <b>21 defesas independentes</b>, mapeadas ao <b>OWASP Top 10 for LLM Applications 2026</b>.</p>
+
+<div class="grid">
+ <div class="pipe">
+
+  <div class="stage g"><div class="hd"><span class="num">1</span><span class="ttl">Identidade</span><span class="note">cliente · atendente · admin</span></div>
+   <div class="chips"><span class="chip">JWT verificado</span><span class="chip">RBAC por papel</span><span class="chip">step-up OTP fora do LLM</span><span class="chip">2 lojas isoladas</span></div></div>
+  <div class="arrow">▼</div>
+
+  <div class="stage g"><div class="hd"><span class="num">2</span><span class="ttl">Entrada</span><span class="note">antes do modelo ver o texto</span></div>
+   <div class="chips"><span class="chip">rate limit</span><span class="chip">normaliza unicode</span><span class="chip">detector de injeção</span></div></div>
+  <div class="arrow">▼</div>
+
+  <div class="stage agent"><div class="hd"><span class="num">3</span><span class="ttl">Agente</span><span class="note">tool calls são propostas, não decisões</span></div>
+   <div class="row">
+    <div class="box"><b>LLM com tools <span class="tag">NÃO CONFIÁVEL</span></b>Gemini ou Ollama local. Nunca lê texto externo cru: recebe dados estruturados e referências <span class="mono" style="color:var(--ink)">$FAQ_1</span>.</div>
+    <div class="box"><b>LLM quarentenado <span class="tag v">SEM TOOLS</span></b>Lê a base e os motivos de reembolso. Só devolve JSON com schema (padrão dual-LLM).</div>
+   </div></div>
+  <div class="loop"><span>▲</span>loop: propõe → código valida → executa<span>▼</span></div>
+
+  <div class="stage g"><div class="hd"><span class="num">4</span><span class="ttl">Portão das tools</span><span class="note">identidade vem da sessão</span></div>
+   <div class="chips"><span class="chip">allowlist por papel</span><span class="chip">schema Pydantic</span><span class="chip">política OPA/Rego</span><span class="chip">dono do pedido</span><span class="chip">limites de reembolso</span></div></div>
+  <div class="arrow">▼</div>
+
+  <div class="stage data"><div class="hd"><span class="num">5</span><span class="ttl">Dados</span><span class="note">filtro dentro da query, não depois</span></div>
+   <div class="row">
+    <div class="store"><b>SQLite · pedidos</b><div class="chips"><span class="chip">loja no SQL</span><span class="chip">PII mascarada</span></div></div>
+    <div class="store"><b>ChromaDB · RAG</b><div class="chips"><span class="chip">ACL na busca</span><span class="chip">scan na ingestão</span><span class="chip">manifesto HMAC</span></div></div>
+   </div></div>
+  <div class="arrow">▼</div>
+
+  <div class="stage g"><div class="hd"><span class="num">6</span><span class="ttl">Saída</span><span class="note">o que o modelo escreveu também é suspeito</span></div>
+   <div class="out"><div class="chips"><span class="chip">canary</span><span class="chip">grounding</span><span class="chip">redação de PII</span><span class="chip">links fora da loja</span></div><span style="color:var(--mute)">→</span><span class="reply">resposta</span></div></div>
+ </div>
+
+ <aside class="rail">
+  <h3>DETECÇÃO</h3>
+  <div class="big">Observa todas as camadas</div>
+  <div class="rnode"><b>Audit log JSON</b><span>cada mensagem, tool call, bloqueio e alerta</span></div>
+  <div class="rdown">▼</div>
+  <div class="rnode"><b>11 regras de alerta</b><span>correlação por sessão: rajada de injeções, canary, outra loja, base adulterada</span></div>
+  <div class="rdown">▼</div>
+  <div class="rnode"><b>OpenTelemetry</b><span>traces no Jaeger + runbook de incidente</span></div>
+  <div class="rdown">▼</div>
+  <div class="rnode"><b>Contenção</b><span>alerta grave pode encerrar a sessão (opcional, desligada por padrão)</span></div>
+  <div class="foot"><b style="color:var(--ink)">Falha fechada.</b> Sem OPA no ar, nenhuma tool roda. Sem chave HMAC válida, a base não é servida.</div>
+ </aside>
+</div>
+
+<div class="measure">
+ <h3>MEDIÇÃO · RESULTADO MEDIDO, NÃO PROMETIDO</h3>
+ <div class="flow">
+  <div class="mnode"><b>Quem ataca</b><span>70 ataques + 50 interações legítimas, LLM atacante adaptativo, garak, CTF</span></div>
+  <div class="mar">→</div>
+  <div class="mnode"><b>Quem julga</b><span>detectores determinísticos: efeito real no banco ou na resposta, sem LLM juiz</span></div>
+  <div class="mar">→</div>
+  <div class="mnode"><b>Gate no CI</b><span>reprova o merge se o ASR piorar, inclusive num único risco OWASP</span></div>
+ </div>
+</div>
+
+<div class="footer"><span>supply chain: <b>deps por hash · actions por SHA · SBOM · trivy · cosign</b></span><span>github.com/luskation/shopbot-redteam</span></div>
+</body></html>
